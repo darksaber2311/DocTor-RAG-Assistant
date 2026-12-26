@@ -1,92 +1,155 @@
 # DocTor — Enterprise RAG Knowledge Assistant
 
-> **Your documents. One intelligent assistant.**
+Your documents. One intelligent assistant.
 
-Current stage: **Phase 1 — Project Foundation** (completed locally, awaiting review before deployment or Phase 2).
-- **Backend (Phase 0–0.3):** Deployed on Vercel Hobby at `https://doctor-rag.vercel.app` (`FastAPI` + `FastEmbed BAAI/bge-small-en-v1.5` + in-memory `ChromaDB 1.5.9`).
-- **Frontend (Phase 1):** React + TypeScript + Vite + Tailwind CSS + React Router shell with responsive layout and live backend connection indicator.
+DocTor is a lightweight enterprise Retrieval-Augmented Generation (RAG) workspace designed to run on zero-cost serverless infrastructure. By storing document chunks and precomputed embeddings in the browser and using an ephemeral serverless Python backend for query embedding and vector retrieval, DocTor aims to provide fast semantic search and grounded Q&A without paid vector databases or dedicated VMs.
+
+> **Project status:** Early development (under active construction, not yet production-ready). The **FastAPI retrieval backend** is deployed and validated on Vercel Hobby at `https://doctor-rag.vercel.app`. The **React frontend foundation** currently runs locally and has not yet been deployed. Document upload, IndexedDB persistence, Gemini answer generation, and interactive Q&A are planned for upcoming phases.
 
 ---
 
-## Project Structure
+## Key Features
 
-```text
-DocTor/
-├── main.py                         # FastAPI entrypoint (CORS + /api/health, /api/embed, /api/retrieve)
-├── poc/
-│   ├── __init__.py
-│   ├── config.py                   # Env-driven model, cache, HNSW, lifecycle, and CORS settings
-│   ├── embeddings.py               # Offline-first lazy singleton FastEmbed wrapper (/tmp HF/Xet redirects)
-│   ├── encoding.py                 # Compact vector codecs: json_float, base64_f32, base64_f16
-│   ├── metrics.py                  # Stdlib RSS / peak memory reporter
-│   ├── schemas.py                  # Pydantic request/response schemas & validation
-│   └── vector_store.py             # In-memory ChromaDB (atomic swap + periodic reset lifecycle)
-├── benchmarks/
-│   ├── sample_data.py              # Realistic enterprise chunks (30 / 100 / 300) + 5 queries
-│   ├── run_benchmarks.py           # Phase 0.1/0.2 benchmark suite (local or `--url`)
-│   └── run_lifecycle_tests.py      # Phase 0.3 HNSW lifecycle stress suite (78 requests)
-├── frontend/
-│   ├── index.html
-│   ├── package.json
-│   ├── tsconfig*.json
-│   ├── vite.config.ts
-│   ├── .env.example                # VITE_API_BASE_URL & VITE_API_TIMEOUT_MS template
-│   └── src/
-│       ├── assets/doctor-logo.svg
-│       ├── components/             # Logo, ConnectionStatus, Sidebar, AssistantPanel, EmptyDocumentsState, PlaceholderNotice
-│       ├── hooks/useBackendHealth.ts
-│       ├── layouts/AppLayout.tsx   # Responsive 3-column desktop / drawer mobile shell
-│       ├── pages/                  # WorkspacePage, DocumentsPage, HistoryPage, SettingsPage
-│       ├── services/               # config.ts, apiClient.ts, healthService.ts
-│       ├── types/api.ts            # Strict API response & error types
-│       ├── App.tsx
-│       ├── index.css
-│       └── main.tsx
-├── requirements.txt                # Production backend dependencies (no uvicorn/httpx)
-├── requirements-dev.txt            # Local dev & benchmark dependencies
-├── .env.example                    # Backend env template (no secrets)
-├── .python-version                 # Python 3.12
-├── .gitignore
-├── .vercelignore                   # Excludes .venv, benchmarks, frontend, .env* from backend deploy
-└── README.md
+### Implemented
+- **Serverless retrieval backend (`FastAPI`):** Deployed at `https://doctor-rag.vercel.app` with `/api/health`, `/api/embed`, and `/api/retrieve`.
+- **FastEmbed query and batch embeddings:** Uses `BAAI/bge-small-en-v1.5` (384-dim) with instance-level caching and writable `/tmp` cache handling for Vercel.
+- **In-memory ChromaDB retrieval:** Uses ChromaDB `1.5.9` with tuned HNSW parameters, atomic collection swaps, rollback on failed syncs, and periodic resets to maintain recall and bound memory.
+- **Compact vector transfer:** Supports `json_float`, lossless `base64_f32`, and `base64_f16` payload encodings.
+- **Warm-cache protocol with fallback:** Reuses loaded workspace collections when `(workspace_id, workspace_hash)` matches and returns HTTP `409 WORKSPACE_CACHE_MISS` on cold starts or mismatches.
+- **Responsive frontend foundation (`React + TypeScript`):** Clean enterprise SaaS shell with sidebar navigation, empty document-library state, disabled assistant chat input, and a live backend health indicator (`Connecting`, `Connected`, `Disconnected`) with manual retry.
+- **Environment-driven configuration & CORS:** Separate `.env.example` templates for frontend and backend, with timeout handling and sanitized client errors.
+
+### Planned
+- Client-side document upload, text extraction, and chunking (PDF, DOCX, TXT).
+- Browser-side **IndexedDB** storage for documents, chunks, and precomputed embeddings.
+- Automatic client resynchronization on HTTP `409 WORKSPACE_CACHE_MISS`.
+- **Gemini** integration for grounded answers with source citations.
+- Interactive chat, conversation history, and workspace settings.
+- Public Vercel deployment of the frontend.
+
+---
+
+## How It Works
+
+The intended end-to-end RAG workflow minimizes server cost and data retention:
+
+1. **Ingest once (planned):** Documents are parsed and split into text chunks, embedded once with `BAAI/bge-small-en-v1.5`, and stored locally in the browser's IndexedDB.
+2. **Send a question (planned):** The user submits a query along with a lightweight workspace identifier and hash (without resending document vectors on warm hits).
+3. **Sync only when needed (backend implemented):** If the serverless instance does not hold that workspace hash in memory, it responds with HTTP `409 WORKSPACE_CACHE_MISS`, and the client resends compact `base64_f16` (or `base64_f32`) embeddings from IndexedDB.
+4. **Retrieve context (backend implemented):** FastAPI embeds only the incoming question via FastEmbed and performs HNSW similarity search in an in-memory ChromaDB collection.
+5. **Generate answer (planned):** Retrieved passages are sent with the question to Gemini to produce a grounded answer with source citations.
+
+---
+
+## Technology Stack
+
+| Layer | Technology | Status |
+|---|---|---|
+| Frontend | React 18, TypeScript, Vite 6, Tailwind CSS v4, React Router v7 | Implemented (shell) |
+| Icons | `lucide-react` | Implemented |
+| Backend | Python 3.12, FastAPI, Pydantic | Implemented (deployed) |
+| Embeddings | FastEmbed (`BAAI/bge-small-en-v1.5`, 384-dim ONNX) | Implemented (deployed) |
+| Vector Database | ChromaDB `1.5.9` (`EphemeralClient`, in-memory HNSW) | Implemented (deployed) |
+| Hosting | Vercel Hobby (backend live; frontend planned as separate project) | Partial |
+| Client Persistence | Browser IndexedDB | Planned |
+| LLM | Gemini API | Planned |
+
+---
+
+## System Architecture
+
+```mermaid
+flowchart TB
+  subgraph Client["Browser Client"]
+    UI["React + TypeScript UI (Implemented: Shell)"]
+    Ingest["Document Upload & Chunking (Planned)"]
+    IDB[("IndexedDB Persistence (Planned)")]
+  end
+
+  subgraph API["Vercel Hobby — doctor-rag"]
+    FastAPI["FastAPI Backend (Implemented)"]
+    FastEmbed["FastEmbed: bge-small-en-v1.5 (Implemented)"]
+    Chroma["In-Memory ChromaDB 1.5.9 (Implemented)"]
+  end
+
+  subgraph External["External Services"]
+    HF["HuggingFace Hub Model Weights"]
+    Gemini["Gemini API (Planned)"]
+  end
+
+  UI -->|"Health check"| FastAPI
+  UI -.-> Ingest
+  Ingest -.-> IDB
+  IDB -.->|"Compact vectors on 409 miss"| FastAPI
+  FastAPI -->|"Embed question"| FastEmbed
+  FastEmbed -.->|"Cold cache download to /tmp"| HF
+  FastAPI -->|"HNSW search"| Chroma
+  Chroma -->|"Top-k chunks"| FastAPI
+  FastAPI -.->|"Retrieved context"| Gemini
+  Gemini -.->|"Grounded answer & citations"| UI
 ```
 
+For full technical details, see:
+- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — Current vs. target architecture and API contracts.
+- [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) — Vercel Hobby deployment details, limits, and caching strategy.
+- [docs/BENCHMARKS.md](docs/BENCHMARKS.md) — Verified local and live performance and accuracy measurements.
+- [docs/ENGINEERING-DECISIONS.md](docs/ENGINEERING-DECISIONS.md) — Design rationale, ChromaDB lifecycle fix, and trade-offs.
+
 ---
 
-## Local Development
+## Screenshots
 
-The frontend and backend run independently.
+Screenshots will be added once visual assets are captured.
+
+| Desktop Workspace | Mobile Workspace |
+|---|---|
+| *Placeholder: Desktop layout screenshot (sidebar, workspace, assistant panel)* | *Placeholder: Mobile layout screenshot (header, drawers, compact status badge)* |
+
+---
+
+## Getting Started
+
+The backend and frontend run independently during local development.
+
+### Prerequisites
+- Python `3.12`
+- Node.js `18+` and `npm`
 
 ### 1. Backend (FastAPI)
 
 ```powershell
-# Activate virtual environment (or create with: python -m venv .venv)
+# Create and activate a virtual environment
+python -m venv .venv
 .\.venv\Scripts\Activate.ps1
+
+# Install backend + local development dependencies
 pip install -r requirements-dev.txt
 
-# Optional: copy env template
+# Optional: copy environment template
 Copy-Item .env.example .env
 
-# Run FastAPI dev server on http://127.0.0.1:8000
+# Start FastAPI on http://127.0.0.1:8000
 uvicorn main:app --reload
 ```
 
-Verify: `GET http://127.0.0.1:8000/api/health`
+Verify the backend is running by opening `http://127.0.0.1:8000/api/health`.
 
 ### 2. Frontend (React + Vite)
+
+In a separate terminal:
 
 ```powershell
 cd frontend
 npm install
 
-# Optional: copy env template (defaults to http://127.0.0.1:8000 in dev)
+# Optional: copy environment template (dev defaults to http://127.0.0.1:8000)
 Copy-Item .env.example .env.local
 
-# Run Vite dev server on http://localhost:5173
+# Start Vite on http://localhost:5173
 npm run dev
 ```
 
-Frontend typecheck & production build:
+To typecheck and build the frontend:
 
 ```powershell
 cd frontend
@@ -98,45 +161,36 @@ npm run build
 
 ## Environment Variables
 
-### Backend (root `.env.example`)
+Copy the templates without committing local `.env` files or secrets.
+
+### Backend (`.env.example`)
+
 | Variable | Default | Purpose |
 |---|---|---|
 | `CORS_ALLOWED_ORIGINS` | `http://localhost:5173,http://127.0.0.1:5173` | Comma-separated allowed browser origins |
-| `EMBEDDING_MODEL_NAME` | `BAAI/bge-small-en-v1.5` | FastEmbed model |
-| `FASTEMBED_CACHE_PATH` | OS temp + `/fastembed_cache` | Writable cache dir (`/tmp/fastembed_cache` on Vercel) |
-| `CHROMA_HNSW_SPACE` / `EF_CONSTRUCTION` / `MAX_NEIGHBORS` / `EF_SEARCH` | `cosine` / `200` / `32` / `200` | Tuned ChromaDB 1.5.9 HNSW settings |
-| `CHROMA_RESET_EVERY_N_ROTATIONS` | `8` | Periodic `EphemeralClient.reset()` interval |
+| `EMBEDDING_MODEL_NAME` | `BAAI/bge-small-en-v1.5` | FastEmbed model identifier |
+| `FASTEMBED_CACHE_PATH` | OS temp dir + `/fastembed_cache` | Writable model cache path (`/tmp/fastembed_cache` on Vercel) |
+| `FASTEMBED_BUNDLED_DIR` | `./model_cache` | Optional read-only bundled model directory |
+| `CHROMA_HNSW_SPACE` | `cosine` | Distance metric for ChromaDB HNSW index |
+| `CHROMA_EF_CONSTRUCTION` | `200` | HNSW index construction parameter |
+| `CHROMA_MAX_NEIGHBORS` | `32` | HNSW max neighbors (`M`) parameter |
+| `CHROMA_EF_SEARCH` | `200` | HNSW query search parameter |
+| `CHROMA_RESET_EVERY_N_ROTATIONS` | `8` | Interval for periodic in-memory client reset |
 
 ### Frontend (`frontend/.env.example`)
+
 | Variable | Default (dev) | Purpose |
 |---|---|---|
-| `VITE_API_BASE_URL` | `http://127.0.0.1:8000` | Base URL for FastAPI backend (`https://doctor-rag.vercel.app` in prod) |
+| `VITE_API_BASE_URL` | `http://127.0.0.1:8000` | FastAPI backend base URL (use `https://doctor-rag.vercel.app` for deployed backend) |
 | `VITE_API_TIMEOUT_MS` | `8000` | Request timeout in milliseconds |
 
 ---
 
-## Recommended Vercel Deployment Arrangement (Not Yet Deployed)
+## Project Roadmap
 
-Keep the frontend and backend as **two separate Vercel projects** on the free Hobby plan (leaving `teleported` and `teleported-backend` completely untouched):
-
-1. **Backend — existing project `doctor-rag`** (`prj_3G6T3nuxc0K4J9hnIjBC30rhS9ln`)
-   - Root directory: repository root (`.`).
-   - `.vercelignore` excludes `frontend/` so the backend bundle stays lean (`131.40 MB` optimized).
-   - Once the frontend URL is known, add `CORS_ALLOWED_ORIGINS=https://<frontend-domain>` in `doctor-rag` environment variables and redeploy.
-2. **Frontend — proposed new project `doctor-web`**
-   - Root directory: `frontend`.
-   - Framework preset: Vite (`npm run build`, output `dist`).
-   - Environment variable: `VITE_API_BASE_URL=https://doctor-rag.vercel.app`.
-   - Add a `vercel.json` SPA rewrite (`/* -> /index.html`) inside `frontend/` when ready to deploy so deep links like `/documents` resolve on reload.
-
----
-
-## Phase 0 / 0.3 Summary (Preserved)
-
-- **Bundle size on Vercel:** `382.13 MB` raw, auto-optimized to `131.40 MB` (`uv` install in `3.41 s`).
-- **Cold model download (`iad1`):** `1.61 s` (`64.07 MB` weights redirected to `/tmp`).
-- **Phase 0.3 live lifecycle validation (78 requests, `base64_f16`):**
-  - `22/22` unchanged workspace hits (`0` reinserts, `20.39 ms` avg server time).
-  - Rollback safety test passed (`400` on duplicate IDs preserved active workspace).
-  - `52/52` (100%) top-1 across 16 rotations (`30 / 100 / 300` chunks).
-  - Flat 300-chunk insert latency (`250.7 → 262.5 ms`) and `376.09 MB` RSS (~18% of 2 GB Hobby limit).
+- [x] **Feasibility & Backend Validation (Phase 0–0.3):** FastAPI + FastEmbed + in-memory ChromaDB deployed and validated on Vercel Hobby, including compact `base64_f16`/`base64_f32` encodings, warm-cache `409` fallback, tuned HNSW recall, and atomic collection lifecycle management.
+- [x] **Project Foundation (Phase 1):** React + TypeScript + Vite + Tailwind CSS + React Router UI shell, CORS configuration, environment-driven API layer, and live backend health status.
+- [ ] **Document Ingestion & Client Persistence:** Upload, text extraction, chunking, embedding generation, and IndexedDB storage.
+- [ ] **End-to-End Retrieval & Workspace Sync:** Connect IndexedDB workspaces to `/api/retrieve` with automatic `409` recovery.
+- [ ] **Answer Generation & Chat Experience:** Integrate Gemini API for grounded responses, citations, and chat history.
+- [ ] **Frontend Deployment & Polish:** Deploy frontend as a separate Vercel project, configure production CORS, and add end-to-end verification.
