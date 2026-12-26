@@ -1,0 +1,12 @@
+.venv/
+__pycache__/
+*.py[cod]
+.git/
+.gitignore
+benchmarks/
+frontend/
+fastembed_cache/
+model_cache/
+README.md
+.env*
+requirements-dev.txt
