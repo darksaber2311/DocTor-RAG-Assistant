@@ -137,3 +137,47 @@ Compares the final hybrid lifecycle (unchanged-workspace skip + atomic swap + pe
 - **After FastEmbed model loaded:** `219 MB` RSS / `~250 MB` peak (local), `295.80 MB` RSS (live).
 - **After 78 requests and 17 workspace rotations (Phase 0.3):** `387.36 MB` RSS (local), **`376.09 MB`** RSS (live Linux).
 - **Why local dropped at reset `#8` while Linux stayed flat:** On Windows, `reset()` immediately returned freed pages (`380.09 → 337.48 MB`). On Linux (`glibc`), RSS stabilized (`369.92 → 371.72 MB` across rotations `#8–#14`) as freed arena pages were reused instead of immediately unmapped.
+
+---
+
+## 8. Phase 2 Document Ingestion Verification *(Local Only — Not Yet Deployed)*
+
+All checks below ran **locally** on Windows (`Python 3.12.10`, FastAPI `TestClient`, local `uvicorn` + Vite dev server). Phase 2 has **not yet been deployed to Vercel**.
+
+### Test & Build Summary
+
+| Check | Result | Details |
+|---|---|---|
+| Ingestion unit tests (`tests/test_ingestion.py`) | **PASS** | `14/14` passed in `0.544 s` (mocked embeddings) |
+| API error-matrix checks (`/api/ingest`) | **PASS** | `18/18` passed (`415`, `400`, `413`, `422` incl. `OCR_NOT_SUPPORTED`, `EMPTY_EXTRACTED_TEXT`, `CORRUPTED_DOCUMENT`, `INVALID_CHUNK_CONFIG`, invalid encoding) |
+| Synthetic PDF ingestion (real FastEmbed) | **PASS** | 3-page PDF with blank page 2 → `4` chunks, `empty_pages=[2]`, `pages=[1, 3]`, warning `"1 of 3 page(s) contained no extractable text."`, `270.8 ms` total |
+| Synthetic DOCX ingestion (real FastEmbed) | **PASS** | Interleaved paragraph and table ordering preserved (`39` words, `1` chunk, `25.1 ms` total) |
+| Synthetic TXT encoding tests | **PASS** | `UTF-8` (`utf-8-sig`), `UTF-8 BOM` (`utf-8-sig`), `UTF-16` (`utf-16`), and `CP1252` (`cp1252` fallback warning); control chars and NBSP cleaned |
+| Deterministic chunk IDs | **PASS** | Re-uploading identical PDF bytes produced identical `document_id`, `content_hash`, and chunk ID list |
+| Embedding dimension (real FastEmbed) | **PASS** | `384` dimensions (`load_source="cache_offline"`) |
+| End-to-end `/api/ingest` → `/api/retrieve` | **PASS** | Retrieved expected FIDO2 chunk at **rank 1** (`distance=0.24255`, `lifecycle_action="atomic_swap"`) |
+| Frontend `npm run typecheck` & `npm run build` | **PASS** | `tsc --noEmit` exited `0`; Vite production build completed in `5.99 s` (`index.js` `223.16 kB`, gzip `70.35 kB`) |
+| Browser upload UI (desktop & mobile) | **PASS** | Verified on `http://127.0.0.1:5173/documents` at `1280×800` and `390×844`: `API: Connected`, PDF upload/process, stats, warning, chunk preview, zero horizontal overflow, clean `Remove`, no console/network errors |
+| Existing Phase 0 endpoints (`/health`, `/embed`, `/retrieve`) | **PASS** | Remained functional; Phase 0.1 benchmark suite exited `0` (`5/5` top-1 across 30/100/300 chunks) |
+| Phase 0.3 lifecycle re-run (`benchmarks.run_lifecycle_tests`) | **PARTIAL*** | All functional assertions passed (`78` requests, `22/22` unchanged WS hits, rollback safety, `16/16` rotations + `reset_and_rebuild`); **script exited `1`** on final artifact write (`PermissionError: [Errno 13]` on `benchmarks/results_phase0_3_local.json`) |
+
+*\*Do not treat the Phase 0.3 re-run command itself as a clean exit-0 pass because writing `benchmarks/results_phase0_3_local.json` raised `PermissionError`.*
+
+### Phase 2 Compact Serialization & Scaling (Real FastEmbed, Local)
+
+**18-chunk encoding comparison (synthetic TXT, `chunk_size=500`, `chunk_overlap=80`):**
+
+| Encoding | Raw JSON Response | Gzipped | Cosine Similarity vs `float32` |
+|---|---:|---:|---:|
+| `json_float` | `158,044 bytes` | `66,791 bytes` | `1.00000000` |
+| `base64_f32` | `49,722 bytes` | `30,080 bytes` | `1.00000000` |
+| **`base64_f16`** *(default)* | **`31,290 bytes`** | **`15,955 bytes`** | **`0.99999997`** |
+
+**Larger document scaling (`base64_f16`, `chunk_size=500`, `chunk_overlap=80`):**
+
+| Input Size | Chunks | Raw JSON Response | Gzipped | Wall Time | End RSS |
+|---:|---:|---:|---:|---:|---:|
+| `47.2 KB` | `150` | `257,383 bytes` (`0.245 MB`) | `121,810 bytes` (`0.116 MB`) | `2,885.41 ms` | `346.39 MB` |
+| `118.2 KB` | `375` | `642,981 bytes` (`0.613 MB`) | `302,236 bytes` (`0.288 MB`) | `6,819.90 ms` | `352.69 MB` |
+
+Both payloads remain well below Vercel's `4.5 MB` uncompressed body limit. At ~`1.71 KB`/chunk (`base64_f16`), documents producing roughly `2,600+` chunks would approach the `4.5 MB` response limit and push CPU embedding latency toward the frontend's `60 s` upload timeout.

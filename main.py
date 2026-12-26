@@ -15,15 +15,29 @@ from typing import Dict, List, Optional
 
 _APP_IMPORT_START = time.perf_counter()
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
-from poc.config import CORS_ALLOWED_ORIGINS, MODEL_NAME
+from poc.config import (
+    CORS_ALLOWED_ORIGINS,
+    DEFAULT_INGEST_ENCODING,
+    MAX_UPLOAD_SIZE_BYTES,
+    MAX_UPLOAD_SIZE_MB,
+    MODEL_NAME,
+)
 from poc.embeddings import embed_question, embed_texts, get_model_status
-from poc.encoding import decode_vector
+from poc.encoding import EmbeddingEncoding, decode_vector
+from poc.ingestion.exceptions import FileTooLargeError, IngestionError
+from poc.ingestion.pipeline import ingest_document
 from poc.metrics import get_memory_usage_mb
-from poc.schemas import EmbedRequest, EmbedResponse, RetrieveRequest, RetrieveResponse
+from poc.schemas import (
+    EmbedRequest,
+    EmbedResponse,
+    IngestResponse,
+    RetrieveRequest,
+    RetrieveResponse,
+)
 from poc.vector_store import (
     WorkspaceCacheMissError,
     get_workspace_cache_status,
@@ -247,3 +261,60 @@ def retrieve_endpoint(payload: RetrieveRequest):
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"Retrieval failed: {exc}") from exc
+
+
+_READ_CHUNK_BYTES = 64 * 1024
+
+
+async def _read_upload_bounded(upload: UploadFile, max_bytes: int) -> bytes:
+    """Read an uploaded file incrementally and abort if it exceeds max_bytes."""
+    buffer = bytearray()
+    try:
+        while True:
+            piece = await upload.read(_READ_CHUNK_BYTES)
+            if not piece:
+                break
+            buffer.extend(piece)
+            if len(buffer) > max_bytes:
+                raise FileTooLargeError(
+                    f"File exceeds the maximum allowed upload size of {MAX_UPLOAD_SIZE_MB:g} MB."
+                )
+        return bytes(buffer)
+    finally:
+        await upload.close()
+
+
+@app.post("/api/ingest", response_model=IngestResponse)
+async def ingest_endpoint(
+    file: UploadFile = File(...),
+    embedding_encoding: Optional[EmbeddingEncoding] = Form(default=None),
+    chunk_size: Optional[int] = Form(default=None),
+    chunk_overlap: Optional[int] = Form(default=None),
+):
+    """Phase 2: Extract, clean, chunk, embed, and compact-serialize a single document."""
+    global _REQUEST_COUNT
+    _REQUEST_COUNT += 1
+
+    try:
+        content = await _read_upload_bounded(file, MAX_UPLOAD_SIZE_BYTES)
+        chosen_encoding: EmbeddingEncoding = (
+            DEFAULT_INGEST_ENCODING  # type: ignore[assignment]
+            if embedding_encoding is None
+            else embedding_encoding
+        )
+        return ingest_document(
+            filename=file.filename or "",
+            content=content,
+            embedding_encoding=chosen_encoding,
+            chunk_size=chunk_size,
+            chunk_overlap=chunk_overlap,
+        )
+    except IngestionError as exc:
+        return JSONResponse(
+            status_code=exc.status_code,
+            content={"code": exc.code, "detail": exc.message},
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Document ingestion failed: {exc}") from exc

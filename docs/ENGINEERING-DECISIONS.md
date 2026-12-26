@@ -91,3 +91,75 @@ This document records the core architectural decisions behind DocTor, the techni
 
 - **Decision:** Keep the FastAPI backend in its existing Vercel project (`doctor-rag`) with `frontend/` excluded via `.vercelignore`, and deploy the React/Vite frontend as a separate Vercel project (`doctor-web`) when approved.
 - **Rationale:** Isolates Python and Node.js build pipelines, prevents frontend assets from bloating the serverless Python bundle, and preserves the validated `131.40 MB` backend deployment.
+
+---
+
+## 9. Phase 2 Document Parsing & Upload Libraries
+
+- **Decision:** Add `pypdf>=5.0.0`, `python-docx>=1.1.0`, and `python-multipart>=0.0.12` to `requirements.txt` for Phase 2 ingestion.
+- **Rationale:**
+  - `pypdf` extracts PDF text page by page without native C/Poppler system dependencies, fitting serverless Python packaging.
+  - `python-docx` parses OOXML `.docx` archives and exposes body XML elements so paragraphs and tables can be extracted in exact document order while deduplicating merged cells.
+  - `python-multipart` is required by FastAPI to parse `multipart/form-data` file uploads on `POST /api/ingest`.
+
+---
+
+## 10. Explicit OCR-Not-Supported Error for Scanned PDFs
+
+- **Decision:** When a PDF yields zero extractable non-whitespace characters and at least one empty page contains an embedded image object (`/XObject` `/Image` or `page.images`), raise `ScannedPdfError` returning HTTP `422` with code `OCR_NOT_SUPPORTED` and an explicit message stating OCR is not supported yet.
+- **Rationale:**
+  - Fails clearly instead of silently returning empty chunks or misleadingly reporting a generic parse error.
+  - Avoids adding heavy OCR binaries/models (such as Tesseract) or paid OCR APIs in Phase 2.
+  - Blank PDFs with no images are distinguished separately as HTTP `422 EMPTY_EXTRACTED_TEXT`.
+
+---
+
+## 11. Conservative Text Cleaning
+
+- **Decision:** Normalize line endings (`\r\n`/`\r` → `\n`), non-breaking spaces (`\u00a0` → space), ASCII control characters, inline whitespace runs, spaces around newlines, and 3+ consecutive blank lines—without lowercasing, stemming, or stripping punctuation, numbers, symbols, or paragraph structure.
+- **Rationale:**
+  - Preserves semantic cues, headings, section references (e.g., `§4.2`), version numbers, currency figures, and formatting needed by embedding models and downstream answer generation/citation display.
+
+---
+
+## 12. Boundary-Aware Chunking with Overlap
+
+- **Decision:** Use a configurable sliding-window chunker (`poc/ingestion/chunker.py`, default `chunk_size=1000`, `chunk_overlap=150`, valid size `100–4000`) that searches backwards within the latter 50% of each chunk for: (1) paragraph break (`\n\n`), (2) line break (`\n`), (3) sentence boundary (`. `, `? `, `! `), (4) word boundary (` `), falling back to a hard cut only when no boundary exists. Overlap start snaps forward to a nearby word boundary while guaranteeing forward progress.
+- **Rationale:**
+  - Reduces mid-word and mid-sentence splits compared to fixed character slicing while keeping chunks well-sized.
+  - Overlap preserves context across chunk boundaries without requiring semantic-model re-segmentation.
+
+---
+
+## 13. Preserving PDF Page Metadata
+
+- **Decision:** Extract PDFs page by page using 1-based page indices, track exact `(start, end, page_number)` character spans across cleaned segments, and attach `page_start`, `page_end`, and `pages` to every PDF chunk's metadata. Empty pages are recorded in `extraction.empty_pages` with a warning when mixed with text pages.
+- **Rationale:**
+  - Enables accurate page-level UI previews now and reliable source citations once retrieval and Gemini answer generation are connected.
+
+---
+
+## 14. Deterministic SHA-256 Document and Chunk IDs
+
+- **Decision:** Compute `document_id = doc_<sha256(file_bytes)[:16]>`, `chunk_id = <document_id>_chunk_<index:04d>_<sha256(chunk_text)[:8]>`, and `content_hash = sha256(canonical_json(chunks))[:16]`.
+- **Rationale:**
+  - Produces stable, repeatable identifiers across re-uploads of identical files without requiring server-side databases or random UUID coordination.
+  - Aligns directly with the `(workspace_id, workspace_hash)` warm-cache key semantics already used by `/api/retrieve`.
+
+---
+
+## 15. Reuse Existing FastEmbed Model and Validate Dimensions
+
+- **Decision:** Reuse the cached `BAAI/bge-small-en-v1.5` FastEmbed singleton (`poc/embeddings.py`) during ingestion and enforce strict count and dimension validation (`EXPECTED_EMBEDDING_DIM = 384`) via `_validate_embeddings` in `poc/ingestion/pipeline.py`.
+- **Rationale:**
+  - Guarantees document chunk embeddings and query embeddings share the exact same model and vector space without loading a second model into memory.
+  - Fails fast with HTTP `500 EMBEDDING_VALIDATION_ERROR` if an unexpected model output shape occurs.
+
+---
+
+## 16. Default to `base64_f16` Compact Serialization and Reuse `ChunkRecord`
+
+- **Decision:** Default `POST /api/ingest` responses to `embedding_encoding="base64_f16"` (while still supporting `base64_f32` and `json_float`), and alias `IngestedChunk = ChunkRecord` in `poc/schemas.py`.
+- **Rationale:**
+  - Verified on 18 synthetic chunks: `base64_f16` reduced raw JSON response size from `158,044 bytes` (`json_float`) and `49,722 bytes` (`base64_f32`) down to `31,290 bytes` (**5.05× smaller** than JSON floats) with cosine similarity `0.99999997` against `float32`.
+  - Matches Phase 0.1–0.3 `/api/retrieve` contracts verbatim so ingested chunks can pass directly into retrieval and future Phase 3 IndexedDB storage with zero schema transformation.

@@ -143,3 +143,48 @@ class RetrieveResponse(BaseModel):
     results: List[RetrievedChunk]
     timings_ms: Dict[str, float]
     memory_mb: Dict[str, Optional[float]]
+
+
+# Reuse ChunkRecord so ingested chunks match /api/retrieve and future IndexedDB storage verbatim.
+IngestedChunk = ChunkRecord
+
+
+class DocumentMetadata(BaseModel):
+    """Metadata describing the ingested source document."""
+
+    document_id: str
+    filename: str
+    file_type: str
+    file_size_bytes: int
+    content_hash: str
+
+
+class ExtractionStats(BaseModel):
+    """Extraction diagnostics returned by Phase 2 ingestion."""
+
+    raw_char_count: int
+    cleaned_char_count: int
+    word_count: int
+    total_pages: Optional[int] = None
+    pages_with_text: Optional[int] = None
+    empty_pages: List[int] = Field(default_factory=list)
+    encoding_used: Optional[str] = None
+    warnings: List[str] = Field(default_factory=list)
+
+
+class IngestResponse(BaseModel):
+    """Structured response from POST /api/ingest (not persisted server-side)."""
+
+    document: DocumentMetadata
+    extraction: ExtractionStats
+    chunk_count: int
+    avg_chunk_chars: float
+    embedding_model: str
+    embedding_dimension: int
+    embedding_encoding: EmbeddingEncoding
+    model_initialized_this_request: bool
+    load_source: Optional[str] = None
+    persisted: bool = False
+    chunks: List[IngestedChunk]
+    timings_ms: Dict[str, float]
+    memory_mb: Dict[str, Optional[float]]

@@ -52,3 +52,61 @@ export class ApiClientError extends Error {
     this.statusCode = statusCode;
   }
 }
+
+export type EmbeddingEncoding = 'json_float' | 'base64_f32' | 'base64_f16';
+
+export interface IngestedChunkMetadata {
+  document_id: string;
+  chunk_id: string;
+  filename: string;
+  file_type: string;
+  chunk_index: number;
+  char_count: number;
+  page_start?: number;
+  page_end?: number;
+  pages?: number[];
+  [key: string]: unknown;
+}
+
+export interface IngestedChunk {
+  id: string;
+  text: string;
+  embedding?: number[];
+  embedding_b64?: string;
+  metadata: IngestedChunkMetadata;
+}
+
+export interface DocumentMetadata {
+  document_id: string;
+  filename: string;
+  file_type: string;
+  file_size_bytes: number;
+  content_hash: string;
+}
+
+export interface ExtractionStats {
+  raw_char_count: number;
+  cleaned_char_count: number;
+  word_count: number;
+  total_pages: number | null;
+  pages_with_text: number | null;
+  empty_pages: number[];
+  encoding_used: string | null;
+  warnings: string[];
+}
+
+export interface IngestResponse {
+  document: DocumentMetadata;
+  extraction: ExtractionStats;
+  chunk_count: number;
+  avg_chunk_chars: number;
+  embedding_model: string;
+  embedding_dimension: number;
+  embedding_encoding: EmbeddingEncoding;
+  model_initialized_this_request: boolean;
+  load_source: string | null;
+  persisted: boolean;
+  chunks: IngestedChunk[];
+  timings_ms: Record<string, number>;
+  memory_mb: BackendMemoryUsage;
+}

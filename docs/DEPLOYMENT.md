@@ -8,7 +8,8 @@ This document covers DocTor's actual backend deployment on Vercel's free Hobby p
 
 | Component | Status | Platform | URL / Identifier |
 |---|---|---|---|
-| **Backend API** (`main.py`, `poc/`) | Deployed & validated | Vercel Hobby (`iad1`, Python `3.12.16`) | `https://doctor-rag.vercel.app` (project `doctor-rag`, ID `prj_3G6T3nuxc0K4J9hnIjBC30rhS9ln`) |
+| **Backend API — Phase 0–0.3** (`main.py`, `poc/`) | Deployed & validated | Vercel Hobby (`iad1`, Python `3.12.16`) | `https://doctor-rag.vercel.app` (project `doctor-rag`, ID `prj_3G6T3nuxc0K4J9hnIjBC30rhS9ln`) |
+| **Backend API — Phase 2 ingestion** (`POST /api/ingest`, `poc/ingestion/`) | Verified locally (not yet deployed) | Planned update to `doctor-rag` | Local `http://127.0.0.1:8000` |
 | **Frontend App** (`frontend/`) | Local only (not yet deployed) | Planned separate Vercel Hobby project | Proposed name: `doctor-web` |
 
 No paid features, billing upgrades, or Vercel Large Functions opt-ins are enabled.
@@ -18,9 +19,9 @@ No paid features, billing upgrades, or Vercel Large Functions opt-ins are enable
 ## 2. Backend Deployment Configuration
 
 - **Zero-config detection:** No `vercel.json` is used at the repository root. Vercel detects FastAPI automatically via `main.py` (exposing `app`) and `requirements.txt`, targeting Python `3.12` via `.python-version`.
-- **Production vs. dev dependencies:** `requirements.txt` contains only `fastapi`, `fastembed`, and `chromadb`. Local-only tools (`uvicorn`, `httpx`) live in `requirements-dev.txt`.
-- **Upload exclusions (`.vercelignore`):** Excludes `.venv/`, `__pycache__/`, `*.py[cod]`, `.git/`, `.gitignore`, `benchmarks/`, `frontend/`, `fastembed_cache/`, `model_cache/`, `README.md`, `.env*`, and `requirements-dev.txt`.
-- **Actual live bundle size (from Vercel build logs):**
+- **Production vs. dev dependencies:** `requirements.txt` contains `fastapi`, `fastembed`, `chromadb`, and (added locally in Phase 2, not yet deployed) `pypdf`, `python-docx`, and `python-multipart`. Local-only tools (`uvicorn`, `httpx`) live in `requirements-dev.txt`.
+- **Upload exclusions (`.vercelignore`):** Excludes `.venv/`, `__pycache__/`, `*.py[cod]`, `.git/`, `.gitignore`, `benchmarks/`, `tests/`, `frontend/`, `fastembed_cache/`, `model_cache/`, `README.md`, `.env*`, and `requirements-dev.txt`.
+- **Actual live bundle size (Phase 0–0.3, from Vercel build logs; pre-Phase 2 deps):**
   - Raw Python dependency bundle: **`382.13 MB`** (triggers Vercel's automatic optimization: *"Bundle size (382.13 MB) exceeds the standard size; optimizing dependencies."*).
   - Final deployed `/fastapi` function size: **`131.40 MB`** (with `_vc_pycache/tmp/_vc_deps: 89.45 MB` and `_uv/uv: 36.63 MB`).
   - Cold runtime dependency installation via `uv` (`0.13.9`): **`3.41 s`** (observed in live logs).

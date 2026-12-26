@@ -39,3 +39,14 @@ CORS_ALLOWED_ORIGINS = [
     for origin in os.getenv("CORS_ALLOWED_ORIGINS", _DEFAULT_CORS_ORIGINS).split(",")
     if origin.strip()
 ]
+
+# Phase 2 document ingestion settings.
+# Default 4.0 MiB keeps multipart uploads safely below Vercel Hobby's 4.5 MB request-body limit.
+MAX_UPLOAD_SIZE_MB = float(os.getenv("MAX_UPLOAD_SIZE_MB", "4.0"))
+MAX_UPLOAD_SIZE_BYTES = int(MAX_UPLOAD_SIZE_MB * 1024 * 1024)
+CHUNK_SIZE_CHARS = int(os.getenv("CHUNK_SIZE_CHARS", "1000"))
+CHUNK_OVERLAP_CHARS = int(os.getenv("CHUNK_OVERLAP_CHARS", "150"))
+MIN_CHUNK_SIZE_CHARS = 100
+MAX_CHUNK_SIZE_CHARS = 4000
+EXPECTED_EMBEDDING_DIM = int(os.getenv("EXPECTED_EMBEDDING_DIM", "384"))
+DEFAULT_INGEST_ENCODING = os.getenv("DEFAULT_INGEST_ENCODING", "base64_f16")
