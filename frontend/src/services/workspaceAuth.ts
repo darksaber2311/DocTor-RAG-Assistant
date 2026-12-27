@@ -6,7 +6,7 @@ import {
 
 export const WORKSPACE_TOKEN_HEADER = 'X-Workspace-Token';
 const EXPIRY_SKEW_SECONDS = 60;
-const TOKEN_TIMEOUT_MS = 10000;
+export const TOKEN_TIMEOUT_MS = 30000;
 
 const TOKEN_ERROR_CODES = new Set([
   'WORKSPACE_TOKEN_MISSING',

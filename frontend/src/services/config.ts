@@ -4,7 +4,7 @@
  */
 
 const DEFAULT_DEV_API_URL = 'http://127.0.0.1:8000';
-const DEFAULT_TIMEOUT_MS = 8000;
+export const DEFAULT_TIMEOUT_MS = 30000;
 
 function normalizeBaseUrl(raw: string): string {
   return raw.trim().replace(/\/+$/, '');

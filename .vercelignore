@@ -4,6 +4,7 @@ __pycache__/
 .git/
 .gitignore
 benchmarks/
+docs/
 tests/
 frontend/
 fastembed_cache/

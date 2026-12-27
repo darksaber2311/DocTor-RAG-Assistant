@@ -203,16 +203,6 @@ class RetrieveResponse(BaseModel):
     memory_mb: Dict[str, Optional[float]]
 
 
-class WorkspaceTokenResponse(BaseModel):
-    """Signed anonymous workspace capability token issued by POST /api/workspace/token."""
-
-    workspace_id: str
-    workspace_token: str
-    issued_at: int
-    expires_at: int
-    ephemeral_secret: bool = False
-
-
 # Reuse ChunkRecord so ingested chunks match /api/retrieve and future IndexedDB storage verbatim.
 IngestedChunk = ChunkRecord
 
@@ -258,16 +248,6 @@ class IngestResponse(BaseModel):
     memory_mb: Dict[str, Optional[float]]
 
 
-class WorkspaceTokenResponse(BaseModel):
-    """Signed anonymous workspace capability token issued by POST /api/workspace/token."""
-
-    workspace_id: str
-    workspace_token: str
-    issued_at: int
-    expires_at: int
-    ephemeral_secret: bool = False
-
-
 class ChatRequest(RetrieveRequest):
     """Request payload for Phase 5 RAG answer generation (same sync/probe contract as /api/retrieve)."""
 
@@ -303,13 +283,3 @@ class ChatResponse(BaseModel):
     citations: List[CitationRecord]
     timings_ms: Dict[str, float]
     memory_mb: Dict[str, Optional[float]]
-
-
-class WorkspaceTokenResponse(BaseModel):
-    """Signed anonymous workspace capability token issued by POST /api/workspace/token."""
-
-    workspace_id: str
-    workspace_token: str
-    issued_at: int
-    expires_at: int
-    ephemeral_secret: bool = False

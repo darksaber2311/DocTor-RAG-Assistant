@@ -589,5 +589,46 @@ class RateLimitingAndHeadersTests(unittest.TestCase):
         self.assertEqual(r.json()["code"], "REQUEST_TOO_LARGE")
 
 
+class ConfigParsingTests(unittest.TestCase):
+    def test_safe_numeric_env_parsing_missing_blank_malformed_clamped_and_valid(self) -> None:
+        from poc.config import _parse_float_env, _parse_int_env
+
+        # Missing & blank -> default
+        with patch.dict(os.environ, {}, clear=True):
+            self.assertEqual(_parse_int_env("TEST_INT_ENV", 42, minimum=1, maximum=100), 42)
+            self.assertEqual(_parse_float_env("TEST_FLT_ENV", 4.0, minimum=0.1, maximum=10.0), 4.0)
+
+        with patch.dict(os.environ, {"TEST_INT_ENV": "   ", "TEST_FLT_ENV": ""}, clear=True):
+            self.assertEqual(_parse_int_env("TEST_INT_ENV", 42, minimum=1, maximum=100), 42)
+            self.assertEqual(_parse_float_env("TEST_FLT_ENV", 4.0, minimum=0.1, maximum=10.0), 4.0)
+
+        # Malformed & non-finite -> safe fallback to default (and raw secret-like value not logged)
+        with patch.dict(
+            os.environ,
+            {"TEST_INT_ENV": "30s_typo", "TEST_FLT_ENV": "not-a-float"},
+            clear=True,
+        ), self.assertLogs("poc.config", level="WARNING") as cm:
+            self.assertEqual(_parse_int_env("TEST_INT_ENV", 30, minimum=1, maximum=300), 30)
+            self.assertEqual(_parse_float_env("TEST_FLT_ENV", 4.0, minimum=0.1, maximum=100.0), 4.0)
+        joined_logs = "\n".join(cm.output)
+        self.assertNotIn("30s_typo", joined_logs)
+        self.assertNotIn("not-a-float", joined_logs)
+
+        for non_finite in ("nan", "inf", "-inf"):
+            with self.subTest(non_finite=non_finite):
+                with patch.dict(os.environ, {"TEST_FLT_ENV": non_finite}, clear=True):
+                    self.assertEqual(_parse_float_env("TEST_FLT_ENV", 4.0, minimum=0.1, maximum=100.0), 4.0)
+
+        # Out-of-range -> clamped
+        with patch.dict(os.environ, {"TEST_INT_ENV": "-5", "TEST_FLT_ENV": "999.0"}, clear=True):
+            self.assertEqual(_parse_int_env("TEST_INT_ENV", 30, minimum=1, maximum=300), 1)
+            self.assertEqual(_parse_float_env("TEST_FLT_ENV", 4.0, minimum=0.1, maximum=100.0), 100.0)
+
+        # Valid values (including whitespace trimming and 0 when minimum=0)
+        with patch.dict(os.environ, {"TEST_INT_ENV": " 0 ", "TEST_FLT_ENV": " 2.5 "}, clear=True):
+            self.assertEqual(_parse_int_env("TEST_INT_ENV", 8, minimum=0), 0)
+            self.assertEqual(_parse_float_env("TEST_FLT_ENV", 4.0, minimum=0.1, maximum=10.0), 2.5)
+
+
 if __name__ == "__main__":
     unittest.main()
