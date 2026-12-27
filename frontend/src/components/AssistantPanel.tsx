@@ -84,7 +84,7 @@ export function AssistantPanel({ onCloseMobile }: AssistantPanelProps) {
           </button>
         </div>
         <p className="mt-2 text-center text-[10px] text-slate-400">
-          Chat input is disabled during Phase 1 foundation setup.
+          Chat functionality will be available in a later phase.
         </p>
       </div>
     </aside>

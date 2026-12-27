@@ -6,6 +6,7 @@ import {
   X,
 } from 'lucide-react';
 import { NavLink } from 'react-router-dom';
+import { useWorkspace } from '../context/WorkspaceContext';
 import type { ConnectionState } from '../types/api';
 import { ConnectionStatus } from './ConnectionStatus';
 import { Logo } from './Logo';
@@ -30,6 +31,9 @@ const NAV_ITEMS = [
 ];
 
 export function Sidebar({ health, onNavigate, onCloseMobile }: SidebarProps) {
+  const { metadata } = useWorkspace();
+  const docCount = metadata?.documentCount ?? 0;
+
   return (
     <aside className="flex h-full w-64 flex-col border-r border-slate-200 bg-white">
       <div className="flex h-16 items-center justify-between border-b border-slate-100 px-4">
@@ -72,7 +76,12 @@ export function Sidebar({ health, onNavigate, onCloseMobile }: SidebarProps) {
                   />
                   {label}
                 </span>
-                {to !== '/' && (
+                {to === '/documents' && docCount > 0 && (
+                  <span className="rounded bg-indigo-50 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-700">
+                    {docCount}
+                  </span>
+                )}
+                {to !== '/' && to !== '/documents' && (
                   <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-500">
                     Soon
                   </span>
@@ -92,7 +101,7 @@ export function Sidebar({ health, onNavigate, onCloseMobile }: SidebarProps) {
           onRetry={health.retry}
         />
         <p className="mt-2.5 px-1 text-[10px] font-medium text-slate-400">
-          Phase 1 Foundation &middot; No auth required
+          Phase 3 &middot; Local IndexedDB
         </p>
       </div>
     </aside>

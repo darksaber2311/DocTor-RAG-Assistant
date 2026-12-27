@@ -71,7 +71,7 @@ export function AppLayout() {
               />
             </div>
             <span className="hidden rounded-full border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] font-medium text-slate-600 lg:inline-flex">
-              Phase 1 &middot; Foundation
+              Phase 3 &middot; Local Storage
             </span>
             <button
               type="button"

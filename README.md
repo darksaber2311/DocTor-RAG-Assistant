@@ -4,7 +4,7 @@ Your documents. One intelligent assistant.
 
 DocTor is a lightweight enterprise Retrieval-Augmented Generation (RAG) workspace designed to run on zero-cost serverless infrastructure. By storing document chunks and precomputed embeddings in the browser and using an ephemeral serverless Python backend for query embedding and vector retrieval, DocTor aims to provide fast semantic search and grounded Q&A without paid vector databases or dedicated VMs.
 
-> **Project status:** Early development (under active construction, not yet production-ready). The **Phase 0–0.3 FastAPI retrieval backend** is deployed and validated on Vercel Hobby at `https://doctor-rag.vercel.app`. **Phase 2 document ingestion** (`POST /api/ingest` and the browser upload UI) is implemented and verified **locally** and has **not yet been deployed to Vercel**. Browser-side IndexedDB persistence, Gemini answer generation, and interactive Q&A are planned for Phase 3 and beyond.
+> **Project status:** Early development (under active construction, not yet production-ready). The **Phase 0–0.3 FastAPI retrieval backend** is deployed and validated on Vercel Hobby at `https://doctor-rag.vercel.app`. **Phase 2 document ingestion** (`POST /api/ingest`) and **Phase 3 browser-local IndexedDB persistence** are implemented and verified **locally** (not yet deployed to Vercel). IndexedDB storage is **local to this browser only** (no cloud sync, user accounts, or cross-device synchronization). Automatic `409` retrieval sync, Gemini answer generation, and interactive Q&A are planned for upcoming phases.
 
 ---
 
@@ -17,16 +17,16 @@ DocTor is a lightweight enterprise Retrieval-Augmented Generation (RAG) workspac
 - **In-memory ChromaDB retrieval:** Uses ChromaDB `1.5.9` with tuned HNSW parameters, atomic collection swaps, rollback on failed syncs, and periodic resets to maintain recall and bound memory.
 - **Compact vector transfer:** Supports `json_float`, lossless `base64_f32`, and `base64_f16` payload encodings.
 - **Warm-cache protocol with fallback:** Reuses loaded workspace collections when `(workspace_id, workspace_hash)` matches and returns HTTP `409 WORKSPACE_CACHE_MISS` on cold starts or mismatches.
-- **Responsive frontend foundation & upload UI (`React + TypeScript`, local):** Clean enterprise SaaS shell with sidebar navigation, a functional **Documents** upload/preview flow (`PDF`, `DOCX`, `TXT`), disabled assistant chat input, and a live backend health indicator (`Connecting`, `Connected`, `Disconnected`) with manual retry.
+- **Browser-local IndexedDB persistence (`doctor_workspace_db`, local — Phase 3):** Persists workspace metadata (stable `workspaceId`, `workspaceHash`, counts), document metadata/stats/warnings (plus the original uploaded `Blob`), and compact `base64_f16` chunks/embeddings across refreshes. Supports startup restoration, document listing, atomic document+chunk deletion, explicit storage error states, and sync-ready payload builders (`buildRetrieveProbePayload`, `buildRetrieveSyncPayload`). **Local to the current browser only** — not cloud-synced or cross-device.
+- **Responsive frontend foundation & upload UI (`React + TypeScript`, local):** Clean enterprise SaaS shell with sidebar navigation (showing saved document count), a **Documents** upload/save/management flow (`PDF`, `DOCX`, `TXT`), restored workspace summary on the home view, disabled assistant chat input, and a live backend health indicator (`Connecting`, `Connected`, `Disconnected`) with manual retry.
 - **Environment-driven configuration & CORS:** Separate `.env.example` templates for frontend and backend, with timeout handling and sanitized client errors.
 
 ### Planned
-- Browser-side **IndexedDB** persistence for documents, chunks, and precomputed embeddings (Phase 3).
-- Automatic client resynchronization on HTTP `409 WORKSPACE_CACHE_MISS`.
+- Automatic client resynchronization and end-to-end Q&A retrieval against `/api/retrieve` on HTTP `409 WORKSPACE_CACHE_MISS`.
 - OCR support for scanned/image-only PDFs (currently rejected with an explicit error).
 - **Gemini** integration for grounded answers with source citations.
 - Interactive chat, conversation history, and workspace settings.
-- Public Vercel deployment of Phase 2 backend updates and the frontend.
+- Public Vercel deployment of Phase 2/3 updates and the frontend.
 
 ---
 
@@ -34,7 +34,7 @@ DocTor is a lightweight enterprise Retrieval-Augmented Generation (RAG) workspac
 
 The intended end-to-end RAG workflow minimizes server cost and data retention:
 
-1. **Ingest once (implemented locally; persistence planned):** Documents (`PDF`, `DOCX`, `TXT`) are uploaded to `POST /api/ingest`, extracted, cleaned, split into overlapping chunks with metadata, and embedded once with `BAAI/bge-small-en-v1.5`. Results are currently previewed in the UI without persistence; saving them locally in **IndexedDB** is planned for Phase 3.
+1. **Ingest once & store locally (implemented locally):** Documents (`PDF`, `DOCX`, `TXT`) are uploaded to `POST /api/ingest`, extracted, cleaned, split into overlapping chunks with metadata, and embedded once with `BAAI/bge-small-en-v1.5`. The browser saves document metadata, original file `Blob`, and compact `base64_f16` chunks/embeddings locally in **IndexedDB** (no server persistence, no cloud sync).
 2. **Send a question (planned):** The user submits a query along with a lightweight workspace identifier and hash (without resending document vectors on warm hits).
 3. **Sync only when needed (backend implemented):** If the serverless instance does not hold that workspace hash in memory, it responds with HTTP `409 WORKSPACE_CACHE_MISS`, and the client resends compact `base64_f16` (or `base64_f32`) embeddings from IndexedDB.
 4. **Retrieve context (backend implemented):** FastAPI embeds only the incoming question via FastEmbed and performs HNSW similarity search in an in-memory ChromaDB collection.
@@ -53,7 +53,7 @@ The intended end-to-end RAG workflow minimizes server cost and data retention:
 | Embeddings | FastEmbed (`BAAI/bge-small-en-v1.5`, 384-dim ONNX) | Implemented (deployed) |
 | Vector Database | ChromaDB `1.5.9` (`EphemeralClient`, in-memory HNSW) | Implemented (deployed) |
 | Hosting | Vercel Hobby (Phase 0–0.3 backend live; Phase 2 & frontend pending) | Partial |
-| Client Persistence | Browser IndexedDB | Planned (Phase 3) |
+| Client Persistence | Browser IndexedDB (`doctor_workspace_db`, local-only) | Implemented (local, no cloud sync) |
 | LLM | Gemini API | Planned |
 
 ---
@@ -63,8 +63,8 @@ The intended end-to-end RAG workflow minimizes server cost and data retention:
 ```mermaid
 flowchart TB
   subgraph Client["Browser Client"]
-    UI["React + TypeScript UI (Implemented: Shell + Upload UI, Local)"]
-    IDB[("IndexedDB Persistence (Planned: Phase 3)")]
+    UI["React + TypeScript UI (Shell + Upload & Library UI, Local)"]
+    IDB[("IndexedDB: doctor_workspace_db (Implemented, Local-Only)")]
   end
 
   subgraph API["FastAPI Backend (Phase 0–0.3 on Vercel; Phase 2 Local)"]
@@ -79,8 +79,8 @@ flowchart TB
   end
 
   UI -->|"Health check & POST /api/ingest"| FastAPI
-  UI -.->|"Save chunks & vectors (Phase 3)"| IDB
-  IDB -.->|"Compact vectors on 409 miss"| FastAPI
+  UI <-->|"Save, restore & delete (local)"| IDB
+  IDB -.->|"Compact vectors on 409 miss (planned)"| FastAPI
   FastAPI -->|"Embed chunks / question"| FastEmbed
   FastEmbed -.->|"Cold cache download to /tmp"| HF
   FastAPI -->|"HNSW search"| Chroma
@@ -194,7 +194,8 @@ Copy the templates without committing local `.env` files or secrets.
 
 - [x] **Feasibility & Backend Validation (Phase 0–0.3):** FastAPI + FastEmbed + in-memory ChromaDB deployed and validated on Vercel Hobby, including compact `base64_f16`/`base64_f32` encodings, warm-cache `409` fallback, tuned HNSW recall, and atomic collection lifecycle management.
 - [x] **Project Foundation (Phase 1):** React + TypeScript + Vite + Tailwind CSS + React Router UI shell, CORS configuration, environment-driven API layer, and live backend health status.
-- [x] **Document Ingestion & Processing Pipeline (Phase 2 — verified locally, not yet deployed):** `POST /api/ingest` supporting PDF, DOCX, and TXT extraction, conservative cleaning, boundary-aware overlapping chunking, page metadata, deterministic SHA-256 chunk IDs, 384-dim `BAAI/bge-small-en-v1.5` embeddings, compact `base64_f16` output, and temporary upload/preview UI.
-- [ ] **Client Persistence & Workspace Sync (Phase 3):** Store ingested documents, chunks, and precomputed embeddings in browser IndexedDB and connect workspaces to `/api/retrieve` with automatic `409` recovery.
+- [x] **Document Ingestion & Processing Pipeline (Phase 2 — verified locally, not yet deployed):** `POST /api/ingest` supporting PDF, DOCX, and TXT extraction, conservative cleaning, boundary-aware overlapping chunking, page metadata, deterministic SHA-256 chunk IDs, 384-dim `BAAI/bge-small-en-v1.5` embeddings, compact `base64_f16` output, and upload/preview UI.
+- [x] **Browser-Local IndexedDB Persistence (Phase 3 — verified locally, no cloud sync):** Persistent `documents`, `chunks`, and `workspace` stores (`doctor_workspace_db`), atomic save/delete transactions, startup restoration, saved document management, deterministic `workspaceHash`, and `/api/retrieve` probe/sync payload builders.
+- [ ] **End-to-End Retrieval & Workspace Sync:** Connect IndexedDB workspaces to `/api/retrieve` with automatic `409 WORKSPACE_CACHE_MISS` recovery.
 - [ ] **Answer Generation & Chat Experience:** Integrate Gemini API for grounded responses, citations, and chat history.
 - [ ] **Deployment & Polish:** Deploy Phase 2 backend updates and the frontend (separate Vercel project), configure production CORS, and run end-to-end verification.

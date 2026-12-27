@@ -163,3 +163,40 @@ This document records the core architectural decisions behind DocTor, the techni
 - **Rationale:**
   - Verified on 18 synthetic chunks: `base64_f16` reduced raw JSON response size from `158,044 bytes` (`json_float`) and `49,722 bytes` (`base64_f32`) down to `31,290 bytes` (**5.05× smaller** than JSON floats) with cosine similarity `0.99999997` against `float32`.
   - Matches Phase 0.1–0.3 `/api/retrieve` contracts verbatim so ingested chunks can pass directly into retrieval and future Phase 3 IndexedDB storage with zero schema transformation.
+
+---
+
+## 17. Phase 3 Native IndexedDB Wrapper (Zero Runtime Dependencies)
+
+- **Decision:** Implement a small, typed wrapper over native browser `indexedDB` (`frontend/src/services/storage/indexedDb.ts`) rather than adding a runtime wrapper package such as `idb`. Add `vitest` and `fake-indexeddb` strictly as `devDependencies` for automated testing.
+- **Rationale:**
+  - Keeps runtime bundle overhead minimal and avoids unnecessary dependencies.
+  - Provides direct control over `onupgradeneeded`, `onblocked`, `onversionchange`, `tx.oncomplete`, `tx.onabort`, and error classification (`unavailable`, `quota`, `corrupted`, `transaction`).
+  - Works identically against both browser `indexedDB` and `fake-indexeddb` in unit tests.
+
+---
+
+## 18. Three-Store IndexedDB Schema & Atomic Cursor Deletion
+
+- **Decision:** Use three object stores in `doctor_workspace_db` (schema version `1`): `documents` (keyed by `documentId`), `chunks` (keyed by `id` with `by_document_id` and `['documentId', 'chunkIndex']` indexes), and `workspace` (single metadata record keyed by `"default"`).
+- **Rationale:**
+  - Separating `documents` from `chunks` allows fast startup listing and dashboard counts without deserializing all chunk text and embedding strings.
+  - Deleting a document uses a single `readwrite` transaction across all three stores with an `IDBKeyRange.only(documentId)` cursor on `by_document_id`, guaranteeing no orphaned chunks and leaving all other documents untouched.
+
+---
+
+## 19. Browser-Local Persistence, Original `Blob`, and Compact Vectors
+
+- **Decision:** Store the original uploaded file as a `Blob` (`originalFile`) alongside metadata (bounded by the existing `4.0 MiB` upload cap), and store embeddings verbatim in their compact `base64_f16` representation (never expanding to JSON float arrays). IndexedDB is strictly **browser-local** (no cloud sync or accounts).
+- **Rationale:**
+  - Keeps storage footprint small (~`5×` smaller than JSON floats for embeddings) and allows `buildRetrieveSyncPayload()` to resend stored vectors verbatim to `/api/retrieve`.
+  - Explicitly avoids reporting success until the IndexedDB transaction commits; quota or storage failures abort cleanly and display an actionable error instead of silently losing data.
+
+---
+
+## 20. Out-of-Transaction SHA-256 `workspaceHash` & Zero Backend Changes
+
+- **Decision:** Compute the deterministic 16-hex SHA-256 `workspaceHash` via Web Crypto (`crypto.subtle.digest`) **before** opening the `readwrite` IndexedDB transaction, serialized by an in-module mutation queue, and keep the backend `/api/retrieve` and ChromaDB lifecycle protocol completely unchanged.
+- **Rationale:**
+  - IndexedDB transactions auto-commit when yielded across asynchronous `await` calls; computing the hash outside the transaction prevents premature commits.
+  - Canonical key-sorted JSON matches `poc/ingestion/pipeline.py::_compute_workspace_hash`, and reusing `ChunkRecord` preserves full compatibility with the existing `(workspace_id, workspace_hash)` and `409 WORKSPACE_CACHE_MISS` protocol without modifying backend code.

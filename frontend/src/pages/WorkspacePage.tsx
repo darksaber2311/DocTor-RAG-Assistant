@@ -6,7 +6,7 @@ const UPCOMING_PILLARS = [
     icon: Database,
     title: 'Client-side knowledge store',
     description:
-      'Documents and precomputed embeddings will remain stored locally in your browser via IndexedDB.',
+      'Documents and compact embeddings are stored locally in your browser via IndexedDB.',
   },
   {
     icon: SearchCheck,

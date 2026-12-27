@@ -10,15 +10,15 @@ DocTor splits responsibilities between a browser-based workspace and a stateless
 
 - **Implemented today:**
   - **Retrieval backend API (`main.py`, `poc/` — deployed on Vercel Hobby):** Phase 0–0.3 deployment at `https://doctor-rag.vercel.app` using FastAPI, FastEmbed (`BAAI/bge-small-en-v1.5`), and in-memory ChromaDB `1.5.9`. Exposes `/api/health`, `/api/embed`, and `/api/retrieve`.
-  - **Document ingestion pipeline (`main.py`, `poc/ingestion/` — verified locally, not yet deployed):** `POST /api/ingest` extracts text from PDF, DOCX, and TXT uploads, cleans and chunks text with overlap and page metadata, generates 384-dim `BAAI/bge-small-en-v1.5` embeddings, and returns compact serialized chunks (`base64_f16` by default) **without persisting them server-side**.
-  - **Frontend foundation & upload UI (`frontend/` — local only):** React + TypeScript + Vite + Tailwind CSS + React Router shell with responsive layouts, live backend health indicator, and a functional **Documents** upload/preview flow backed by `POST /api/ingest` (temporary preview; no browser storage yet).
+  - **Document ingestion pipeline (`main.py`, `poc/ingestion/` — verified locally, not yet deployed):** `POST /api/ingest` extracts text from PDF, DOCX, and TXT uploads, cleans and chunks text with overlap and page metadata, generates 384-dim `BAAI/bge-small-en-v1.5` embeddings, and returns compact serialized chunks (`base64_f16` by default) with `persisted: false` (no server-side storage).
+  - **Browser-local IndexedDB persistence (`frontend/src/services/storage/`, `WorkspaceContext` — Phase 3, local only):** Stores workspace metadata, document records (plus optional original `Blob`), and compact `base64_f16` chunks/embeddings in `doctor_workspace_db`. Persists across refreshes **in the current browser only** (no cloud sync, user accounts, or cross-device sync).
+  - **Frontend foundation, upload & document library UI (`frontend/` — local only):** React + TypeScript + Vite + Tailwind CSS + React Router shell with responsive layouts, live backend health indicator, workspace restoration, upload/save flow (`POST /api/ingest` → IndexedDB), and saved document listing/deletion.
 - **Planned (not yet implemented):**
-  - Browser-persistent storage using **IndexedDB** as the source of truth for documents, chunks, and precomputed embeddings (**Phase 3**).
-  - Client-side orchestration for `409 WORKSPACE_CACHE_MISS` recovery and workspace hashing.
+  - Client-side orchestration for calling `POST /api/retrieve` and recovering automatically on `409 WORKSPACE_CACHE_MISS` (payload builders are already prepared in `workspaceStorage.ts`).
   - OCR support for scanned/image-only PDFs.
   - **Gemini** integration for grounded answer generation with source citations.
   - Interactive chat, chat history persistence, and workspace settings.
-  - Deployment of Phase 2 backend changes and the frontend to Vercel.
+  - Deployment of Phase 2/3 changes and the frontend to Vercel.
 
 ---
 
@@ -27,9 +27,9 @@ DocTor splits responsibilities between a browser-based workspace and a stateless
 ```mermaid
 flowchart TB
   subgraph Browser["Browser Client"]
-    UI["React + TypeScript UI (Implemented: Shell + Upload UI, Local)"]
-    IDB[("IndexedDB Source of Truth (Planned: Phase 3)")]
-    Sync["Hash & Cache-Miss Sync Client (Planned)"]
+    UI["React + TypeScript UI (Shell + Upload & Library UI, Local)"]
+    IDB[("IndexedDB: doctor_workspace_db (Implemented, Local-Only)")]
+    Sync["409 Cache-Miss Sync Caller (Planned; Builders Ready)"]
   end
 
   subgraph Backend["FastAPI Serverless API (Phase 0–0.3 Deployed; Phase 2 Local)"]
@@ -47,7 +47,7 @@ flowchart TB
   UI -->|"POST /api/ingest (multipart)"| Ingest
   Ingest -->|"Embed chunks once"| FE
   Ingest -->|"IngestResponse (persisted=false)"| UI
-  UI -.->|"Save chunks & embeddings (Phase 3)"| IDB
+  UI <-->|"Atomic save, restore & delete"| IDB
   IDB -.-> Sync
   Sync -.->|"Question + workspace hash (optional chunks)"| API
   API -->|"Embed query only"| FE
@@ -86,14 +86,18 @@ flowchart TB
 | Area | Status | Responsibility |
 |---|---|---|
 | `layouts/AppLayout.tsx` | Implemented | Responsive 3-column desktop shell (sidebar, main workspace, assistant panel) collapsing into slide-over drawers on smaller viewports. |
-| `components/` | Implemented | `Logo`, `ConnectionStatus`, `Sidebar`, `AssistantPanel` (disabled chat input), `EmptyDocumentsState`, `PlaceholderNotice`, and `DocumentUploader` (Phase 2 drag-and-drop/select upload, client validation, summary stats, warnings, and chunk preview). |
-| `pages/` | Implemented | `DocumentsPage` renders `DocumentUploader` (local Phase 2 flow); `WorkspacePage`, `HistoryPage`, and `SettingsPage` remain placeholder views routed via React Router v7. |
+| `components/` | Implemented | `Logo`, `ConnectionStatus`, `Sidebar` (with saved doc count), `AssistantPanel` (disabled chat input), `EmptyDocumentsState` (restored summary / upload link), `PlaceholderNotice`, `DocumentUploader` (processing + IndexedDB saving phases), and `SavedDocumentsList` (list + inline-confirm atomic delete). |
+| `context/WorkspaceContext.tsx` | Implemented (local) | Restores workspace metadata and saved documents from IndexedDB on startup, exposes `loading`/`ready`/`error` states, and provides `saveDocument`, `deleteDocument`, and `refresh`. |
+| `pages/` | Implemented | `DocumentsPage` renders storage notice, restore/error states, `DocumentUploader`, and `SavedDocumentsList`; `WorkspacePage` reflects restored document counts; `HistoryPage` and `SettingsPage` remain placeholders. |
 | `services/config.ts` | Implemented | Centralizes `VITE_API_BASE_URL` and `VITE_API_TIMEOUT_MS` resolution. Falls back to `http://127.0.0.1:8000` only during local Vite development. |
 | `services/apiClient.ts` | Implemented | Typed `fetch` wrapper with `AbortController` timeouts, JSON content-type checks, and sanitized error messages (`ApiClientError`). |
 | `services/ingestService.ts` | Implemented (local) | Validates selected files (`.pdf`/`.docx`/`.txt`, non-empty, ≤ `4 MiB`) and posts `multipart/form-data` to `POST /api/ingest` with a `60 s` `AbortController` timeout and sanitized error extraction. |
+| `services/storage/indexedDb.ts` | Implemented (local) | Typed wrapper over native browser `indexedDB` managing `doctor_workspace_db` schema migrations, error classification (`unavailable`, `quota`, `corrupted`, `transaction`), and promise helpers. |
+| `services/storage/workspaceHash.ts` | Implemented (local) | Canonical key-sorted JSON serializer and Web Crypto SHA-256 (`[:16]` hex) workspace hash matching backend `pipeline.py` semantics, plus `toRetrieveChunkRecord()`. |
+| `services/storage/workspaceStorage.ts` | Implemented (local) | Serialized atomic persistence (`initializeWorkspace`, `saveIngestedDocument`, `deleteDocument`, `listDocuments`, `getChunksByDocumentId`, `getAllChunks`) and `/api/retrieve` sync builders (`getWorkspaceSyncDataset`, `buildRetrieveProbePayload`, `buildRetrieveSyncPayload`). |
 | `services/healthService.ts` | Implemented | Validates `GET /api/health` responses and measures client-side roundtrip latency. |
 | `hooks/useBackendHealth.ts` | Implemented | Runs one health check on startup and exposes a manual `retry()` callback without continuous background polling. |
-| `types/api.ts` | Implemented | TypeScript contracts mirroring `/api/health` and `/api/ingest` payloads. |
+| `types/api.ts`, `types/storage.ts` | Implemented | TypeScript contracts for `/api/health`, `/api/ingest`, IndexedDB schema constants/records, `StorageError`, and `/api/retrieve` probe/sync payloads. |
 
 ---
 
@@ -151,7 +155,7 @@ Extracts, cleans, chunks, embeds, and compact-serializes a single uploaded docum
 
 ## 5. Phase 2 Document Ingestion Architecture
 
-> **No persistence yet:** `POST /api/ingest` returns chunks and embeddings directly to the browser and does **not** store documents, text, or vectors on the server or in IndexedDB (`persisted: false`). Persistent browser-side storage in **IndexedDB** is planned for **Phase 3**.
+> **Server-side vs. client-side persistence:** `POST /api/ingest` itself remains stateless (`persisted: false`) and stores nothing on the server. In **Phase 3**, the browser client persists the returned document metadata, original file `Blob`, and compact chunks/embeddings locally in **IndexedDB** (`doctor_workspace_db`) — local to the current browser only, not cloud-synced.
 
 ### Ingestion Configuration (`poc/config.py`)
 | Setting | Default | Purpose |
@@ -188,10 +192,36 @@ Extracts, cleans, chunks, embeds, and compact-serializes a single uploaded docum
 
 ---
 
-## 6. Planned End-to-End Retrieval Flow
+## 6. Phase 3 IndexedDB Persistence & Sync Readiness
+
+DocTor stores all user workspace data locally in the browser using **IndexedDB**. Data is **browser-local only** (not cloud-synced, account-based, or synchronized across devices).
+
+### Centralized Database Schema (`frontend/src/types/storage.ts`)
+- **Database name:** `doctor_workspace_db`
+- **Schema version:** `1`
+
+| Object Store | Key Path | Indexes | Stored Data |
+|---|---|---|---|
+| `documents` | `documentId` | `by_uploaded_at`, `by_filename`, `by_file_type` | Document metadata (`filename`, `fileType`, `fileSizeBytes`, `uploadedAt`, `status`, `contentHash`, `chunkCount`, `avgChunkChars`, model/dimension/encoding, `extraction` stats/warnings, `workspaceId`) and original uploaded `Blob` (`originalFile`) |
+| `chunks` | `id` | `by_document_id`, `by_document_chunk_index` | Chunk text, parent `documentId`, `chunkIndex`, compact `embedding_b64` (never expanded to float arrays; `embedding` only if `json_float`), page metadata (`pageStart`, `pageEnd`, `pages`), and full `metadata` |
+| `workspace` | `key` (`"default"`) | — | Stable `workspaceId` (`ws_<12-hex>`), `schemaVersion`, deterministic `workspaceHash`, `documentCount`, `totalChunkCount`, `totalSizeBytes`, model/encoding metadata, `createdAt`, `updatedAt` |
+
+### Transaction Safety & Workspace Restoration
+- **Atomic writes (`saveIngestedDocument`):** Computes the updated canonical SHA-256 `workspaceHash` outside IndexedDB (preventing auto-commit across `await`), then runs a single `readwrite` transaction across `['documents', 'chunks', 'workspace']` that clears prior chunks for `documentId` (safe re-upload), writes the document + chunks, and updates workspace metadata. Any failure (e.g., `QuotaExceededError`) aborts cleanly with zero partial data.
+- **Atomic deletes (`deleteDocument`):** Deletes the document record, removes **only** its chunks via cursor on `by_document_id` (`IDBKeyRange.only(documentId)`), and updates `workspace` counts and `workspaceHash` inside a single `readwrite` transaction. Other documents remain untouched.
+- **Serialized mutations:** An in-module async queue prevents concurrent saves/deletes from computing stale hashes or counts.
+- **Startup restoration (`WorkspaceContext`):** Opens `doctor_workspace_db`, initializes or reconciles the `workspace` record (preserving `workspaceId`), loads all saved documents, and surfaces explicit `loading` and `error` states (never silently displaying an empty workspace if IndexedDB is unavailable or corrupted).
+
+### Backend Synchronization Readiness (Zero Backend Changes)
+- `workspaceHash.ts` computes a deterministic 16-hex SHA-256 hash over canonically sorted `ChunkRecord` objects (matching `poc/ingestion/pipeline.py::_compute_workspace_hash`).
+- `getWorkspaceSyncDataset()`, `buildRetrieveProbePayload()`, and `buildRetrieveSyncPayload()` reconstruct the exact `POST /api/retrieve` probe and `409 WORKSPACE_CACHE_MISS` fallback payloads directly from IndexedDB using compact `base64_f16` vectors.
+
+---
+
+## 7. Planned End-to-End Retrieval Flow
 
 1. User uploads documents in the browser and processes them via `POST /api/ingest` (implemented locally).
-2. Returned chunks, metadata, and precomputed embeddings are persisted locally in **IndexedDB** (planned — **Phase 3**).
-3. When the user asks a question, the browser computes or reads the workspace hash and sends a lightweight probe to `POST /api/retrieve`.
-4. On HTTP `409 WORKSPACE_CACHE_MISS`, the browser automatically retries using `base64_f16` (or lossless `base64_f32`) chunks from IndexedDB.
+2. Returned chunks, metadata, and precomputed embeddings are persisted locally in **IndexedDB** (implemented locally — **Phase 3**, browser-local only).
+3. When the user asks a question, the browser sends a lightweight probe built by `buildRetrieveProbePayload()` to `POST /api/retrieve` (planned).
+4. On HTTP `409 WORKSPACE_CACHE_MISS`, the browser automatically retries using `buildRetrieveSyncPayload()` with compact `base64_f16` (or `base64_f32`) chunks from IndexedDB (planned).
 5. FastAPI embeds only the incoming question with FastEmbed, retrieves top-`k` chunks via ChromaDB, and passes the retrieved context to **Gemini** to generate a cited answer (planned).

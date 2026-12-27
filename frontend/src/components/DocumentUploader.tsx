@@ -3,30 +3,38 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronUp,
+  Database,
   FileText,
-  Info,
   Loader2,
   Trash2,
   Upload,
 } from 'lucide-react';
 import { useRef, useState, type ChangeEvent, type DragEvent } from 'react';
+import { useWorkspace } from '../context/WorkspaceContext';
 import {
   formatFileSize,
   ingestDocumentFile,
   validateSelectedFile,
 } from '../services/ingestService';
 import { ApiClientError, type IngestResponse } from '../types/api';
+import { StorageError } from '../types/storage';
 
 const PREVIEW_CHUNK_LIMIT = 5;
 
+type ProcessingPhase = 'idle' | 'ingesting' | 'saving';
+
 export function DocumentUploader() {
+  const { saveDocument, status: workspaceStatus } = useWorkspace();
   const inputRef = useRef<HTMLInputElement | null>(null);
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [isDragging, setIsDragging] = useState(false);
-  const [isProcessing, setIsProcessing] = useState(false);
+  const [phase, setPhase] = useState<ProcessingPhase>('idle');
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [result, setResult] = useState<IngestResponse | null>(null);
   const [showAllChunks, setShowAllChunks] = useState(false);
+
+  const isProcessing = phase !== 'idle';
+  const storageUnavailable = workspaceStatus === 'error';
 
   const handleFileSelection = (file: File | null) => {
     setErrorMessage(null);
@@ -71,8 +79,8 @@ export function DocumentUploader() {
   };
 
   const handleProcess = async () => {
-    if (!selectedFile || isProcessing) return;
-    setIsProcessing(true);
+    if (!selectedFile || isProcessing || storageUnavailable) return;
+    setPhase('ingesting');
     setErrorMessage(null);
     setResult(null);
 
@@ -80,16 +88,24 @@ export function DocumentUploader() {
       const response = await ingestDocumentFile(selectedFile, {
         embeddingEncoding: 'base64_f16',
       });
+
+      setPhase('saving');
+      await saveDocument(response, selectedFile);
+
+      // Only show success state after the IndexedDB transaction commits cleanly.
       setResult(response);
       setShowAllChunks(false);
+      setSelectedFile(null);
     } catch (error) {
-      const message =
-        error instanceof ApiClientError
-          ? error.message
-          : 'Unable to process the document. Please try again.';
+      let message = 'Unable to process the document. Please try again.';
+      if (error instanceof StorageError) {
+        message = `Document was processed, but saving to browser storage failed: ${error.message}`;
+      } else if (error instanceof ApiClientError) {
+        message = error.message;
+      }
       setErrorMessage(message);
     } finally {
-      setIsProcessing(false);
+      setPhase('idle');
     }
   };
 
@@ -101,28 +117,27 @@ export function DocumentUploader() {
 
   return (
     <div className="space-y-5">
-      {/* Honest persistence notice */}
-      <div className="flex items-start gap-2.5 rounded-xl border border-indigo-100 bg-indigo-50/70 px-4 py-3 text-xs leading-relaxed text-indigo-800">
-        <Info className="mt-0.5 h-4 w-4 shrink-0 text-indigo-600" />
-        <p>
-          <span className="font-semibold">Temporary processing preview:</span> Documents
-          are extracted, chunked, and embedded in memory, then returned to your browser.
-          Permanent browser-side storage (IndexedDB) will be added in Phase 3.
-        </p>
-      </div>
-
       {/* Dropzone card */}
       <div
         onDragOver={(e) => {
           e.preventDefault();
-          if (!isProcessing) setIsDragging(true);
+          if (!isProcessing && !storageUnavailable) setIsDragging(true);
         }}
         onDragLeave={() => setIsDragging(false)}
-        onDrop={handleDrop}
+        onDrop={(e) => {
+          if (storageUnavailable) {
+            e.preventDefault();
+            setIsDragging(false);
+            return;
+          }
+          handleDrop(e);
+        }}
         className={`rounded-2xl border border-dashed bg-white p-6 text-center transition-colors sm:p-8 ${
-          isDragging
-            ? 'border-indigo-500 bg-indigo-50/40'
-            : 'border-slate-300 hover:border-slate-400'
+          storageUnavailable
+            ? 'border-slate-200 opacity-70'
+            : isDragging
+              ? 'border-indigo-500 bg-indigo-50/40'
+              : 'border-slate-300 hover:border-slate-400'
         }`}
       >
         <input
@@ -131,7 +146,7 @@ export function DocumentUploader() {
           accept=".pdf,.docx,.txt"
           onChange={handleInputChange}
           className="hidden"
-          disabled={isProcessing}
+          disabled={isProcessing || storageUnavailable}
           aria-label="Select a PDF, DOCX, or TXT document"
         />
 
@@ -152,7 +167,7 @@ export function DocumentUploader() {
         <div className="mt-4">
           <button
             type="button"
-            disabled={isProcessing}
+            disabled={isProcessing || storageUnavailable}
             onClick={() => inputRef.current?.click()}
             className="inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-4 py-2 text-xs font-medium text-slate-700 shadow-xs transition-colors hover:border-slate-300 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
           >
@@ -196,15 +211,20 @@ export function DocumentUploader() {
               disabled={isProcessing}
               className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3.5 py-1.5 text-xs font-medium text-white transition-colors hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-60"
             >
-              {isProcessing ? (
+              {phase === 'ingesting' ? (
                 <>
                   <Loader2 className="h-3.5 w-3.5 animate-spin" />
                   Processing…
                 </>
+              ) : phase === 'saving' ? (
+                <>
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  Saving locally…
+                </>
               ) : (
                 <>
                   <Upload className="h-3.5 w-3.5" />
-                  Process document
+                  Process &amp; save
                 </>
               )}
             </button>
@@ -230,11 +250,12 @@ export function DocumentUploader() {
             <div className="flex items-center gap-2">
               <CheckCircle2 className="h-4 w-4 text-emerald-600" />
               <h3 className="text-sm font-semibold text-slate-900">
-                Document processed
+                Document processed &amp; saved
               </h3>
             </div>
-            <span className="rounded-full border border-amber-200 bg-amber-50 px-2.5 py-0.5 text-[10px] font-medium text-amber-700">
-              Not saved yet &middot; Phase 3 persistence
+            <span className="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-[10px] font-medium text-emerald-700">
+              <Database className="h-3 w-3" />
+              Saved in browser (IndexedDB)
             </span>
           </div>
 
