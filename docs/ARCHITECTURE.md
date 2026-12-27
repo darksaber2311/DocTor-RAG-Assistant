@@ -12,13 +12,13 @@ DocTor splits responsibilities between a browser-based workspace and a stateless
   - **Retrieval backend API (`main.py`, `poc/` — deployed on Vercel Hobby):** Phase 0–0.3 deployment at `https://doctor-rag.vercel.app` using FastAPI, FastEmbed (`BAAI/bge-small-en-v1.5`), and in-memory ChromaDB `1.5.9`. Exposes `/api/health`, `/api/embed`, and `/api/retrieve`.
   - **Document ingestion pipeline (`main.py`, `poc/ingestion/` — verified locally, not yet deployed):** `POST /api/ingest` extracts text from PDF, DOCX, and TXT uploads, cleans and chunks text with overlap and page metadata, generates 384-dim `BAAI/bge-small-en-v1.5` embeddings, and returns compact serialized chunks (`base64_f16` by default) with `persisted: false` (no server-side storage).
   - **Browser-local IndexedDB persistence (`frontend/src/services/storage/`, `WorkspaceContext` — Phase 3, local only):** Stores workspace metadata, document records (plus optional original `Blob`), and compact `base64_f16` chunks/embeddings in `doctor_workspace_db`. Persists across refreshes **in the current browser only** (no cloud sync, user accounts, or cross-device sync).
-  - **Frontend foundation, upload & document library UI (`frontend/` — local only):** React + TypeScript + Vite + Tailwind CSS + React Router shell with responsive layouts, live backend health indicator, workspace restoration, upload/save flow (`POST /api/ingest` → IndexedDB), and saved document listing/deletion.
-- **Planned (not yet implemented):**
-  - Client-side orchestration for calling `POST /api/retrieve` and recovering automatically on `409 WORKSPACE_CACHE_MISS` (payload builders are already prepared in `workspaceStorage.ts`).
+  - **ChromaDB retrieval integration (`retrievalService.ts`, `RetrievalTester.tsx` — Phase 4, local only):** Connects IndexedDB directly to `POST /api/retrieve` using lightweight warm-cache probes and automatic full-sync recovery strictly on HTTP `409 WORKSPACE_CACHE_MISS`. Does **not** call `POST /api/embed` redundantly (since `/api/retrieve` already embeds `question` once server-side via the cached FastEmbed singleton).
+  - **Frontend foundation, upload, library & retrieval test UI (`frontend/` — local only):** React + TypeScript + Vite + Tailwind CSS + React Router shell with responsive layouts, live backend health indicator, workspace restoration, upload/save flow, saved document listing/deletion, and a retrieval inspection UI showing source document names, page numbers, chunk IDs, and distance scores.
+- **Planned (Phase 5+ — not yet implemented):**
   - OCR support for scanned/image-only PDFs.
   - **Gemini** integration for grounded answer generation with source citations.
   - Interactive chat, chat history persistence, and workspace settings.
-  - Deployment of Phase 2/3 changes and the frontend to Vercel.
+  - Deployment of Phase 2–4 changes and the frontend to Vercel.
 
 ---
 
@@ -29,7 +29,7 @@ flowchart TB
   subgraph Browser["Browser Client"]
     UI["React + TypeScript UI (Shell + Upload & Library UI, Local)"]
     IDB[("IndexedDB: doctor_workspace_db (Implemented, Local-Only)")]
-    Sync["409 Cache-Miss Sync Caller (Planned; Builders Ready)"]
+    Sync["retrievalService.ts (Implemented, Local)"]
   end
 
   subgraph Backend["FastAPI Serverless API (Phase 0–0.3 Deployed; Phase 2 Local)"]
@@ -48,8 +48,9 @@ flowchart TB
   Ingest -->|"Embed chunks once"| FE
   Ingest -->|"IngestResponse (persisted=false)"| UI
   UI <-->|"Atomic save, restore & delete"| IDB
-  IDB -.-> Sync
-  Sync -.->|"Question + workspace hash (optional chunks)"| API
+  UI -->|"Natural-language query"| Sync
+  IDB -->|"Probe / full compact dataset"| Sync
+  Sync -->|"POST /api/retrieve (probe / 409 retry)"| API
   API -->|"Embed query only"| FE
   FE -.->|"Cold cache miss -> /tmp"| HF
   API -->|"Atomic swap + HNSW query"| Chroma
@@ -86,12 +87,14 @@ flowchart TB
 | Area | Status | Responsibility |
 |---|---|---|
 | `layouts/AppLayout.tsx` | Implemented | Responsive 3-column desktop shell (sidebar, main workspace, assistant panel) collapsing into slide-over drawers on smaller viewports. |
-| `components/` | Implemented | `Logo`, `ConnectionStatus`, `Sidebar` (with saved doc count), `AssistantPanel` (disabled chat input), `EmptyDocumentsState` (restored summary / upload link), `PlaceholderNotice`, `DocumentUploader` (processing + IndexedDB saving phases), and `SavedDocumentsList` (list + inline-confirm atomic delete). |
+| `components/` | Implemented | `Logo`, `ConnectionStatus`, `Sidebar` (with saved doc count), `AssistantPanel` (disabled chat input for Phase 5), `EmptyDocumentsState` (restored summary / upload link), `PlaceholderNotice`, `DocumentUploader` (multi-file pending queue with dedup, independent validation, and sequential processing/saving), `SavedDocumentsList` (compact rows with independent expandable Details panels backed by IndexedDB `StoredDocument`), and `RetrievalTester` (Phase 4 query input, cache-status badge, ranked chunk inspection). |
+| `utils/documentQueue.ts` | Implemented (local) | Pure helpers for pending upload queue deduplication (`name`, `size`, `lastModified`), independent file validation, single-item status updates, per-document expansion toggles, and `StoredDocument` Details view-model derivation. |
 | `context/WorkspaceContext.tsx` | Implemented (local) | Restores workspace metadata and saved documents from IndexedDB on startup, exposes `loading`/`ready`/`error` states, and provides `saveDocument`, `deleteDocument`, and `refresh`. |
-| `pages/` | Implemented | `DocumentsPage` renders storage notice, restore/error states, `DocumentUploader`, and `SavedDocumentsList`; `WorkspacePage` reflects restored document counts; `HistoryPage` and `SettingsPage` remain placeholders. |
+| `pages/` | Implemented | `DocumentsPage` renders storage notice, restore/error states, `DocumentUploader`, and `SavedDocumentsList`; `WorkspacePage` renders `EmptyDocumentsState` and `RetrievalTester`; `HistoryPage` and `SettingsPage` remain placeholders. |
 | `services/config.ts` | Implemented | Centralizes `VITE_API_BASE_URL` and `VITE_API_TIMEOUT_MS` resolution. Falls back to `http://127.0.0.1:8000` only during local Vite development. |
 | `services/apiClient.ts` | Implemented | Typed `fetch` wrapper with `AbortController` timeouts, JSON content-type checks, and sanitized error messages (`ApiClientError`). |
 | `services/ingestService.ts` | Implemented (local) | Validates selected files (`.pdf`/`.docx`/`.txt`, non-empty, ≤ `4 MiB`) and posts `multipart/form-data` to `POST /api/ingest` with a `60 s` `AbortController` timeout and sanitized error extraction. |
+| `services/retrievalService.ts` | Implemented (local) | Runs warm-cache probe against `POST /api/retrieve`, recovers **only** on HTTP `409` with `code === "WORKSPACE_CACHE_MISS"` using the freshest IndexedDB compact snapshot, handles empty workspaces without network calls, and enforces a `30 s` timeout with sanitized errors. |
 | `services/storage/indexedDb.ts` | Implemented (local) | Typed wrapper over native browser `indexedDB` managing `doctor_workspace_db` schema migrations, error classification (`unavailable`, `quota`, `corrupted`, `transaction`), and promise helpers. |
 | `services/storage/workspaceHash.ts` | Implemented (local) | Canonical key-sorted JSON serializer and Web Crypto SHA-256 (`[:16]` hex) workspace hash matching backend `pipeline.py` semantics, plus `toRetrieveChunkRecord()`. |
 | `services/storage/workspaceStorage.ts` | Implemented (local) | Serialized atomic persistence (`initializeWorkspace`, `saveIngestedDocument`, `deleteDocument`, `listDocuments`, `getChunksByDocumentId`, `getAllChunks`) and `/api/retrieve` sync builders (`getWorkspaceSyncDataset`, `buildRetrieveProbePayload`, `buildRetrieveSyncPayload`). |
@@ -218,10 +221,12 @@ DocTor stores all user workspace data locally in the browser using **IndexedDB**
 
 ---
 
-## 7. Planned End-to-End Retrieval Flow
+## 7. Phase 4 Retrieval Flow & Phase 5 Target
 
 1. User uploads documents in the browser and processes them via `POST /api/ingest` (implemented locally).
-2. Returned chunks, metadata, and precomputed embeddings are persisted locally in **IndexedDB** (implemented locally — **Phase 3**, browser-local only).
-3. When the user asks a question, the browser sends a lightweight probe built by `buildRetrieveProbePayload()` to `POST /api/retrieve` (planned).
-4. On HTTP `409 WORKSPACE_CACHE_MISS`, the browser automatically retries using `buildRetrieveSyncPayload()` with compact `base64_f16` (or `base64_f32`) chunks from IndexedDB (planned).
-5. FastAPI embeds only the incoming question with FastEmbed, retrieves top-`k` chunks via ChromaDB, and passes the retrieved context to **Gemini** to generate a cited answer (planned).
+2. Returned chunks, metadata, and compact `base64_f16` embeddings are persisted locally in **IndexedDB** (implemented locally — **Phase 3**, browser-local only).
+3. When the user submits a question in `RetrievalTester`, `retrievalService.ts` reads the lightweight probe payload from `buildRetrieveProbePayload()` (returning `empty_workspace` with zero network calls if no documents exist) and posts it to `POST /api/retrieve` (implemented locally — **Phase 4**).
+4. FastAPI embeds `question` once server-side via the cached `BAAI/bge-small-en-v1.5` FastEmbed singleton (no separate `POST /api/embed` call is needed because `RetrieveRequest` accepts `question: str` directly).
+5. On a warm cache hit (`workspace_id` + `workspace_hash` match), ChromaDB executes HNSW similarity search immediately and returns ranked chunks (`workspace_cache_hit: true`).
+6. If (and **only** if) FastAPI returns HTTP `409` with `code: "WORKSPACE_CACHE_MISS"`, `retrievalService.ts` reads the freshest compact chunk dataset via `buildRetrieveSyncPayload()` and retries once so ChromaDB atomically swaps in the current workspace (implemented locally — **Phase 4**). Any other HTTP `409` is surfaced as an error without retrying.
+7. Retrieved chunks are displayed with source document name, page range badge (when available), chunk index, distance score, and cache/sync status (**Phase 4**). Passing retrieved chunks to **Gemini** to generate grounded cited answers is planned for **Phase 5**.

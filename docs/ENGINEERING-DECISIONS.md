@@ -200,3 +200,22 @@ This document records the core architectural decisions behind DocTor, the techni
 - **Rationale:**
   - IndexedDB transactions auto-commit when yielded across asynchronous `await` calls; computing the hash outside the transaction prevents premature commits.
   - Canonical key-sorted JSON matches `poc/ingestion/pipeline.py::_compute_workspace_hash`, and reusing `ChunkRecord` preserves full compatibility with the existing `(workspace_id, workspace_hash)` and `409 WORKSPACE_CACHE_MISS` protocol without modifying backend code.
+
+---
+
+## 21. Phase 4 Direct `POST /api/retrieve` Query Embedding (No Separate `/api/embed` Call)
+
+- **Decision:** Have `retrievalService.ts` send the user's `question` directly to `POST /api/retrieve` without calling `POST /api/embed` first.
+- **Rationale:**
+  - Actual inspection of `main.py` and `poc/schemas.py` confirmed that `RetrieveRequest` accepts `question: str` (not a precomputed query vector) and `POST /api/retrieve` already embeds `question` once server-side via the cached `BAAI/bge-small-en-v1.5` FastEmbed singleton.
+  - Calling `/api/embed` separately would double-embed every query and add an unnecessary serverless roundtrip with no way to pass the resulting vector into `/api/retrieve`.
+
+---
+
+## 22. Strict `WORKSPACE_CACHE_MISS` Retry Guard & Fresh IndexedDB Read
+
+- **Decision:** Trigger full-sync recovery **only** when `response.status === 409` **and** the parsed JSON body contains `code === "WORKSPACE_CACHE_MISS"`, retry at most once, and read `buildRetrieveSyncPayload()` *after* receiving the `409` response.
+- **Rationale:**
+  - Prevents masking unrelated HTTP `409` conflicts or looping infinitely if the backend repeatedly reports a cache miss.
+  - Reading IndexedDB at retry time ensures the synchronized snapshot reflects any document upload or deletion that completed right before the retry.
+  - Keeps existing `apiClient.ts` and backend contracts completely untouched while preserving sanitized error reporting and a `30 s` request timeout.

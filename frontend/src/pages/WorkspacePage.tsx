@@ -1,5 +1,6 @@
 import { Database, SearchCheck, Sparkles } from 'lucide-react';
 import { EmptyDocumentsState } from '../components/EmptyDocumentsState';
+import { RetrievalTester } from '../components/RetrievalTester';
 
 const UPCOMING_PILLARS = [
   {
@@ -12,7 +13,7 @@ const UPCOMING_PILLARS = [
     icon: SearchCheck,
     title: 'Semantic vector retrieval',
     description:
-      'FastAPI and in-memory ChromaDB will retrieve the most relevant passages for every question.',
+      'FastAPI and in-memory ChromaDB retrieve the most relevant passages for every question.',
   },
   {
     icon: Sparkles,
@@ -40,6 +41,8 @@ export function WorkspacePage() {
       </section>
 
       <EmptyDocumentsState />
+
+      <RetrievalTester />
 
       <section aria-label="Planned capabilities">
         <h2 className="mb-3 text-xs font-semibold uppercase tracking-wider text-slate-400">

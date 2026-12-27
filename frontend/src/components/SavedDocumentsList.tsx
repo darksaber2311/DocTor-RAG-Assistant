@@ -1,5 +1,8 @@
 import {
   AlertTriangle,
+  CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   FileText,
   HardDrive,
   Loader2,
@@ -8,10 +11,16 @@ import {
 import { useState } from 'react';
 import { formatFileSize } from '../services/ingestService';
 import type { StoredDocument } from '../types/storage';
+import {
+  buildDocumentDetails,
+  toggleExpandedDocumentId,
+} from '../utils/documentQueue';
 
 interface SavedDocumentsListProps {
   documents: StoredDocument[];
   onDelete: (documentId: string) => Promise<void>;
+  /** Optional initial expanded document IDs (primarily for testing). */
+  defaultExpandedIds?: string[];
 }
 
 function formatUploadDate(iso: string): string {
@@ -31,10 +40,18 @@ function formatUploadDate(iso: string): string {
 export function SavedDocumentsList({
   documents,
   onDelete,
+  defaultExpandedIds,
 }: SavedDocumentsListProps) {
+  const [expandedIds, setExpandedIds] = useState<Set<string>>(
+    () => new Set(defaultExpandedIds ?? []),
+  );
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [deleteError, setDeleteError] = useState<string | null>(null);
+
+  const handleToggleDetails = (documentId: string) => {
+    setExpandedIds((prev) => toggleExpandedDocumentId(prev, documentId));
+  };
 
   const handleConfirmDelete = async (documentId: string) => {
     setDeletingId(documentId);
@@ -42,6 +59,12 @@ export function SavedDocumentsList({
     try {
       await onDelete(documentId);
       setConfirmDeleteId(null);
+      setExpandedIds((prev) => {
+        if (!prev.has(documentId)) return prev;
+        const next = new Set(prev);
+        next.delete(documentId);
+        return next;
+      });
     } catch (error) {
       const message =
         error instanceof Error && error.message.trim()
@@ -63,7 +86,7 @@ export function SavedDocumentsList({
           No saved documents yet
         </h3>
         <p className="mx-auto mt-1 max-w-md text-xs leading-relaxed text-slate-500">
-          Upload a PDF, DOCX, or TXT file above to process and store it locally in this
+          Upload PDF, DOCX, or TXT files above to process and store them locally in this
           browser&apos;s IndexedDB.
         </p>
       </div>
@@ -86,53 +109,60 @@ export function SavedDocumentsList({
         {documents.map((doc) => {
           const isDeleting = deletingId === doc.documentId;
           const isConfirming = confirmDeleteId === doc.documentId;
-          const warningCount = doc.extraction.warnings.length;
+          const isExpanded = expandedIds.has(doc.documentId);
+          const details = isExpanded ? buildDocumentDetails(doc) : null;
+          const detailsPanelId = `doc-details-${doc.documentId}`;
 
           return (
             <li
               key={doc.documentId}
               className="rounded-xl border border-slate-200 bg-white p-4 transition-colors hover:border-slate-300"
             >
+              {/* Compact default row: filename, status, Details toggle, Delete control */}
               <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                <div className="flex min-w-0 items-start gap-3">
+                <div className="flex min-w-0 items-center gap-3">
                   <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-indigo-50 text-indigo-600">
                     <FileText className="h-4 w-4" />
                   </div>
-                  <div className="min-w-0 space-y-1">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <p className="truncate text-sm font-semibold text-slate-900">
-                        {doc.filename}
-                      </p>
-                      <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold uppercase text-slate-600">
-                        {doc.fileType}
+                  <div className="flex min-w-0 flex-wrap items-center gap-2">
+                    <p className="truncate text-sm font-semibold text-slate-900">
+                      {doc.filename}
+                    </p>
+                    {doc.status === 'ready' ? (
+                      <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[10px] font-medium text-emerald-700">
+                        <CheckCircle2 className="h-3 w-3" />
+                        Saved
                       </span>
-                      {warningCount > 0 && (
-                        <span
-                          className="inline-flex items-center gap-1 rounded bg-amber-50 px-1.5 py-0.5 text-[10px] font-medium text-amber-700"
-                          title={doc.extraction.warnings.join(' ')}
-                        >
-                          <AlertTriangle className="h-3 w-3" />
-                          {warningCount} warning{warningCount > 1 ? 's' : ''}
-                        </span>
-                      )}
-                    </div>
-                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-500">
-                      <span>{formatFileSize(doc.fileSizeBytes)}</span>
-                      <span>
-                        {doc.chunkCount} chunk{doc.chunkCount === 1 ? '' : 's'}
+                    ) : (
+                      <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-rose-200 bg-rose-50 px-2 py-0.5 text-[10px] font-medium text-rose-700">
+                        <AlertTriangle className="h-3 w-3" />
+                        Error
                       </span>
-                      {doc.extraction.total_pages !== null && (
-                        <span>
-                          {doc.extraction.pages_with_text ?? 0}/{doc.extraction.total_pages}{' '}
-                          pages
-                        </span>
-                      )}
-                      <span>{formatUploadDate(doc.uploadedAt)}</span>
-                    </div>
+                    )}
                   </div>
                 </div>
 
-                <div className="flex shrink-0 items-center gap-2">
+                <div className="flex shrink-0 flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => handleToggleDetails(doc.documentId)}
+                    aria-expanded={isExpanded}
+                    aria-controls={detailsPanelId}
+                    aria-label={`${isExpanded ? 'Hide' : 'Show'} details for ${doc.filename}`}
+                    className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors ${
+                      isExpanded
+                        ? 'border-indigo-200 bg-indigo-50 text-indigo-700'
+                        : 'border-slate-200 bg-white text-slate-600 hover:border-slate-300 hover:bg-slate-50 hover:text-slate-900'
+                    }`}
+                  >
+                    Details
+                    {isExpanded ? (
+                      <ChevronUp className="h-3.5 w-3.5" />
+                    ) : (
+                      <ChevronDown className="h-3.5 w-3.5" />
+                    )}
+                  </button>
+
                   {isConfirming ? (
                     <>
                       <button
@@ -176,6 +206,81 @@ export function SavedDocumentsList({
                   )}
                 </div>
               </div>
+
+              {/* Independent expandable metadata panel backed by persisted IndexedDB StoredDocument */}
+              {isExpanded && details && (
+                <div
+                  id={detailsPanelId}
+                  className="mt-3 space-y-3 border-t border-slate-100 pt-3"
+                >
+                  <dl className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
+                    <div className="rounded-lg bg-slate-50 px-3 py-2">
+                      <dt className="text-[10px] font-medium uppercase tracking-wider text-slate-400">
+                        Chunks
+                      </dt>
+                      <dd className="mt-0.5 text-xs font-semibold text-slate-900">
+                        {details.chunkCount.toLocaleString()}
+                      </dd>
+                    </div>
+                    <div className="rounded-lg bg-slate-50 px-3 py-2">
+                      <dt className="text-[10px] font-medium uppercase tracking-wider text-slate-400">
+                        Extracted chars
+                      </dt>
+                      <dd className="mt-0.5 text-xs font-semibold text-slate-900">
+                        {details.extractedCharCount.toLocaleString()}
+                      </dd>
+                    </div>
+                    {details.pageCountLabel !== null && (
+                      <div className="rounded-lg bg-slate-50 px-3 py-2">
+                        <dt className="text-[10px] font-medium uppercase tracking-wider text-slate-400">
+                          Pages
+                        </dt>
+                        <dd className="mt-0.5 text-xs font-semibold text-slate-900">
+                          {details.pageCountLabel}
+                        </dd>
+                      </div>
+                    )}
+                    <div className="rounded-lg bg-slate-50 px-3 py-2">
+                      <dt className="text-[10px] font-medium uppercase tracking-wider text-slate-400">
+                        File type
+                      </dt>
+                      <dd className="mt-0.5 text-xs font-semibold text-slate-900">
+                        {details.fileTypeLabel}
+                      </dd>
+                    </div>
+                    <div className="rounded-lg bg-slate-50 px-3 py-2">
+                      <dt className="text-[10px] font-medium uppercase tracking-wider text-slate-400">
+                        File size
+                      </dt>
+                      <dd className="mt-0.5 text-xs font-semibold text-slate-900">
+                        {formatFileSize(details.fileSizeBytes)}
+                      </dd>
+                    </div>
+                    <div className="rounded-lg bg-slate-50 px-3 py-2">
+                      <dt className="text-[10px] font-medium uppercase tracking-wider text-slate-400">
+                        Uploaded
+                      </dt>
+                      <dd className="mt-0.5 text-xs font-semibold text-slate-900">
+                        {formatUploadDate(details.uploadedAt)}
+                      </dd>
+                    </div>
+                  </dl>
+
+                  {details.warnings.length > 0 && (
+                    <div className="rounded-lg border border-amber-200 bg-amber-50/70 px-3 py-2 text-[11px] leading-relaxed text-amber-800">
+                      <p className="mb-1 flex items-center gap-1.5 font-semibold">
+                        <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-600" />
+                        Extraction warnings
+                      </p>
+                      <ul className="list-disc space-y-0.5 pl-4">
+                        {details.warnings.map((warning) => (
+                          <li key={warning}>{warning}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+                </div>
+              )}
             </li>
           );
         })}

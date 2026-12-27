@@ -110,3 +110,36 @@ export interface IngestResponse {
   timings_ms: Record<string, number>;
   memory_mb: BackendMemoryUsage;
 }
+
+export interface RetrievedChunk {
+  id: string;
+  text: string;
+  metadata: IngestedChunkMetadata;
+  distance: number;
+}
+
+export interface RetrieveResponse {
+  model_name: string;
+  collection_name: string;
+  workspace_id: string | null;
+  workspace_hash: string | null;
+  workspace_cache_hit: boolean;
+  lifecycle_action: string | null;
+  embedding_encoding: EmbeddingEncoding;
+  chunk_count: number;
+  embedding_dimension: number;
+  document_embeddings_regenerated: boolean;
+  model_initialized_this_request: boolean;
+  model_load_count: number;
+  load_source: string | null;
+  results: RetrievedChunk[];
+  timings_ms: Record<string, number>;
+  memory_mb: BackendMemoryUsage;
+}
+
+export interface WorkspaceCacheMissResponse {
+  code: 'WORKSPACE_CACHE_MISS';
+  message?: string;
+  workspace_id?: string | null;
+  workspace_hash?: string | null;
+}
