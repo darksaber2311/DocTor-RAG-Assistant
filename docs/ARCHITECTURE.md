@@ -13,12 +13,13 @@ DocTor splits responsibilities between a browser-based workspace and a stateless
   - **Document ingestion pipeline (`main.py`, `poc/ingestion/` — verified locally, not yet deployed):** `POST /api/ingest` extracts text from PDF, DOCX, and TXT uploads, cleans and chunks text with overlap and page metadata, generates 384-dim `BAAI/bge-small-en-v1.5` embeddings, and returns compact serialized chunks (`base64_f16` by default) with `persisted: false` (no server-side storage).
   - **Browser-local IndexedDB persistence (`frontend/src/services/storage/`, `WorkspaceContext` — Phase 3, local only):** Stores workspace metadata, document records (plus optional original `Blob`), and compact `base64_f16` chunks/embeddings in `doctor_workspace_db`. Persists across refreshes **in the current browser only** (no cloud sync, user accounts, or cross-device sync).
   - **ChromaDB retrieval integration (`retrievalService.ts`, `RetrievalTester.tsx` — Phase 4, local only):** Connects IndexedDB directly to `POST /api/retrieve` using lightweight warm-cache probes and automatic full-sync recovery strictly on HTTP `409 WORKSPACE_CACHE_MISS`. Does **not** call `POST /api/embed` redundantly (since `/api/retrieve` already embeds `question` once server-side via the cached FastEmbed singleton).
-  - **Frontend foundation, upload, library & retrieval test UI (`frontend/` — local only):** React + TypeScript + Vite + Tailwind CSS + React Router shell with responsive layouts, live backend health indicator, workspace restoration, upload/save flow, saved document listing/deletion, and a retrieval inspection UI showing source document names, page numbers, chunk IDs, and distance scores.
-- **Planned (Phase 5+ — not yet implemented):**
+  - **Gemini RAG answer generation (`poc/rag.py`, `POST /api/chat` — Phase 5, local only):** Reuses `_execute_retrieval` (FastEmbed + ChromaDB + strict `409 WORKSPACE_CACHE_MISS` recovery), calls `google-genai` (`gemini-3.5-flash-lite` default, `ThinkingLevel.LOW`, omitted `temperature`, `GEMINI_API_KEY` strictly backend-only) with XML-delimited untrusted-data grounding rules, caps context via `RAG_MAX_CONTEXT_CHUNKS` (default `5`), returns explicit insufficient-context responses when retrieval is empty, and builds validated `CitationRecord`s solely from supplied ChromaDB chunks.
+  - **Browser-local conversation history (IndexedDB v2, `conversationStorage.ts`, `ConversationContext.tsx` — Phase 5, local only):** Additive v1 → v2 schema migration adds separate `conversations` and `messages` stores preserving all v1 documents/chunks/workspace metadata.
+  - **Frontend chat, upload, library & inspection UI (`frontend/` — local only):** Primary `ChatWorkspace` with expandable source excerpts, `HistoryPage` with reopen/delete controls, collapsible `RetrievalTester` debug inspector, multi-file `DocumentUploader` queue, and compact `SavedDocumentsList` with independent Details panels.
+- **Planned (future phases — not yet implemented):**
   - OCR support for scanned/image-only PDFs.
-  - **Gemini** integration for grounded answer generation with source citations.
-  - Interactive chat, chat history persistence, and workspace settings.
-  - Deployment of Phase 2–4 changes and the frontend to Vercel.
+  - Optional cosine-distance relevance threshold calibration.
+  - Workspace settings page and production Vercel deployment of Phases 2–5 and the frontend.
 
 ---
 
@@ -26,38 +27,40 @@ DocTor splits responsibilities between a browser-based workspace and a stateless
 
 ```mermaid
 flowchart TB
-  subgraph Browser["Browser Client"]
-    UI["React + TypeScript UI (Shell + Upload & Library UI, Local)"]
-    IDB[("IndexedDB: doctor_workspace_db (Implemented, Local-Only)")]
-    Sync["retrievalService.ts (Implemented, Local)"]
+  subgraph Browser["Browser Client (Local)"]
+    UI["React + TypeScript UI (ChatWorkspace, Documents, History)"]
+    IDB[("IndexedDB: doctor_workspace_db v2 (Local-Only)")]
+    Sync["retrievalService.ts & chatService.ts (Implemented, Local)"]
   end
 
-  subgraph Backend["FastAPI Serverless API (Phase 0–0.3 Deployed; Phase 2 Local)"]
-    API["FastAPI Entrypoint (Implemented)"]
+  subgraph Backend["FastAPI Serverless API (Phase 0–0.3 Deployed; Phases 2 & 5 Local)"]
+    API["FastAPI Entrypoint (/health, /embed, /retrieve, /ingest, /chat)"]
     Ingest["poc/ingestion Pipeline (Implemented, Local)"]
     FE["FastEmbed: BAAI/bge-small-en-v1.5 (Implemented)"]
     Chroma["In-Memory ChromaDB 1.5.9 (Implemented)"]
+    RAG["poc/rag.py (Implemented, Local)"]
   end
 
   subgraph External["External Services"]
     HF["HuggingFace Hub Model Weights (Cold Download)"]
-    Gemini["Gemini Answer Generation API (Planned)"]
+    Gemini["Gemini API: gemini-3.5-flash-lite (Local Verified)"]
   end
 
   UI -->|"POST /api/ingest (multipart)"| Ingest
   Ingest -->|"Embed chunks once"| FE
   Ingest -->|"IngestResponse (persisted=false)"| UI
-  UI <-->|"Atomic save, restore & delete"| IDB
+  UI <-->|"Atomic save, restore, delete & chat history"| IDB
   UI -->|"Natural-language query"| Sync
   IDB -->|"Probe / full compact dataset"| Sync
-  Sync -->|"POST /api/retrieve (probe / 409 retry)"| API
+  Sync -->|"POST /api/retrieve or /api/chat (probe / 409 retry)"| API
   API -->|"Embed query only"| FE
   FE -.->|"Cold cache miss -> /tmp"| HF
   API -->|"Atomic swap + HNSW query"| Chroma
-  Chroma -->|"Top-k chunks"| API
+  Chroma -->|"Top-k chunks (capped by RAG_MAX_CONTEXT_CHUNKS)"| RAG
   API -.->|"409 WORKSPACE_CACHE_MISS"| Sync
-  API -.->|"Context + question (Planned)"| Gemini
-  Gemini -.->|"Grounded answer + citations (Planned)"| UI
+  RAG -->|"XML-delimited context + question"| Gemini
+  Gemini -->|"Grounded answer"| RAG
+  RAG -->|"Answer + validated citations"| UI
   API -->|"Health / retrieval response"| UI
 ```
 
@@ -69,12 +72,13 @@ flowchart TB
 
 | Module | Status | Responsibility |
 |---|---|---|
-| `main.py` | Implemented | FastAPI app with env-driven `CORSMiddleware`, bounded streaming upload reader (`_read_upload_bounded`), and routes `/api/health`, `/api/embed`, `/api/retrieve`, and `/api/ingest`. |
-| `poc/config.py` | Implemented | Reads environment variables for model name, cache directories, ChromaDB HNSW settings, collection reset interval, `CORS_ALLOWED_ORIGINS`, and Phase 2 ingestion limits/defaults (`MAX_UPLOAD_SIZE_MB`, `CHUNK_SIZE_CHARS`, `CHUNK_OVERLAP_CHARS`, `EXPECTED_EMBEDDING_DIM`, `DEFAULT_INGEST_ENCODING`). |
+| `main.py` | Implemented | FastAPI app with env-driven `CORSMiddleware`, bounded upload reader, shared `_execute_retrieval()`, and routes `/api/health`, `/api/embed`, `/api/retrieve`, `/api/ingest`, and `/api/chat`. |
+| `poc/rag.py` | Implemented (local) | Phase 5 `google-genai` integration with strict grounding `SYSTEM_INSTRUCTION`, dynamic `GEMINI_API_KEY` / `GEMINI_MODEL` / `GEMINI_TIMEOUT_SECONDS` config, safe error classification (`503`, `429`, `504`, `502`), and `build_citations()` deriving metadata exclusively from retrieved ChromaDB chunks. |
+| `poc/config.py` | Implemented | Reads environment variables for model name, cache directories, ChromaDB HNSW settings, collection reset interval, `CORS_ALLOWED_ORIGINS`, Phase 2 ingestion settings (`MAX_UPLOAD_SIZE_MB`, `CHUNK_SIZE_CHARS`, `CHUNK_OVERLAP_CHARS`, `EXPECTED_EMBEDDING_DIM`, `DEFAULT_INGEST_ENCODING`), and Phase 5 Gemini/RAG settings (`GEMINI_MODEL`, `GEMINI_TIMEOUT_SECONDS`, `RAG_MAX_CONTEXT_CHUNKS`). |
 | `poc/embeddings.py` | Implemented | Thread-safe lazy singleton around `fastembed.TextEmbedding`. Redirects HuggingFace/Xet/XDG caches to writable storage, loads offline-first (`local_files_only=True`), and falls back to downloading into `/tmp/fastembed_cache`. |
 | `poc/encoding.py` | Implemented | Encodes and decodes embedding vectors in `json_float`, lossless `base64_f32`, and compact `base64_f16` formats with strict validation. |
 | `poc/vector_store.py` | Implemented | Manages an in-memory `chromadb.EphemeralClient(settings=Settings(allow_reset=True))` with tuned HNSW parameters, warm `(workspace_id, workspace_hash)` caching, atomic collection swap with rollback, and periodic `client.reset()`. |
-| `poc/schemas.py` | Implemented | Pydantic request/response contracts for `/api/embed`, `/api/retrieve`, and `/api/ingest` (`IngestedChunk` aliases `ChunkRecord`, `DocumentMetadata`, `ExtractionStats`, `IngestResponse`). |
+| `poc/schemas.py` | Implemented | Pydantic request/response contracts for `/api/embed`, `/api/retrieve`, `/api/ingest` (`IngestedChunk` aliases `ChunkRecord`, `DocumentMetadata`, `ExtractionStats`, `IngestResponse`), and `/api/chat` (`ChatRequest`, `CitationRecord`, `ChatResponse`). |
 | `poc/metrics.py` | Implemented | Stdlib-only process RSS and peak memory reporting across Linux (`/proc/self/status`), Windows (`GetProcessMemoryInfo`), and other POSIX platforms (`resource`). |
 | `poc/ingestion/extractors.py` | Implemented (local) | Validates file type/emptiness and extracts text from PDF (`pypdf`), DOCX (`python-docx`), and TXT byte streams with page tracking, scanned-PDF detection, and binary-content checks. |
 | `poc/ingestion/cleaner.py` | Implemented (local) | Conservative whitespace, line-ending, NBSP, and control-character normalization preserving headings, paragraphs, numbers, symbols, and punctuation. |
@@ -87,14 +91,16 @@ flowchart TB
 | Area | Status | Responsibility |
 |---|---|---|
 | `layouts/AppLayout.tsx` | Implemented | Responsive 3-column desktop shell (sidebar, main workspace, assistant panel) collapsing into slide-over drawers on smaller viewports. |
-| `components/` | Implemented | `Logo`, `ConnectionStatus`, `Sidebar` (with saved doc count), `AssistantPanel` (disabled chat input for Phase 5), `EmptyDocumentsState` (restored summary / upload link), `PlaceholderNotice`, `DocumentUploader` (multi-file pending queue with dedup, independent validation, and sequential processing/saving), `SavedDocumentsList` (compact rows with independent expandable Details panels backed by IndexedDB `StoredDocument`), and `RetrievalTester` (Phase 4 query input, cache-status badge, ranked chunk inspection). |
+| `components/` | Implemented | `Logo`, `ConnectionStatus`, `Sidebar` (with saved doc & conversation counts), `AssistantPanel` (workspace status summary & quick-links info panel), `ChatWorkspace` (primary grounded Q&A interface with expandable source excerpts, cache/latency badges, and New chat control), `EmptyDocumentsState` (restored summary / upload link), `PlaceholderNotice`, `DocumentUploader` (multi-file pending queue with dedup, independent validation, and sequential processing/saving), `SavedDocumentsList` (compact rows with independent expandable Details panels backed by IndexedDB `StoredDocument`), and `RetrievalTester` (collapsible Phase 4 query input, cache-status badge, ranked chunk inspection). |
 | `utils/documentQueue.ts` | Implemented (local) | Pure helpers for pending upload queue deduplication (`name`, `size`, `lastModified`), independent file validation, single-item status updates, per-document expansion toggles, and `StoredDocument` Details view-model derivation. |
 | `context/WorkspaceContext.tsx` | Implemented (local) | Restores workspace metadata and saved documents from IndexedDB on startup, exposes `loading`/`ready`/`error` states, and provides `saveDocument`, `deleteDocument`, and `refresh`. |
-| `pages/` | Implemented | `DocumentsPage` renders storage notice, restore/error states, `DocumentUploader`, and `SavedDocumentsList`; `WorkspacePage` renders `EmptyDocumentsState` and `RetrievalTester`; `HistoryPage` and `SettingsPage` remain placeholders. |
+| `pages/` | Implemented | `DocumentsPage` renders storage notice, restore/error states, `DocumentUploader`, and `SavedDocumentsList`; `WorkspacePage` renders `ChatWorkspace`, `EmptyDocumentsState` (when empty), and collapsible `RetrievalTester` debug inspector; `HistoryPage` renders persistent conversation list with open/delete controls; `SettingsPage` remains a placeholder. |
 | `services/config.ts` | Implemented | Centralizes `VITE_API_BASE_URL` and `VITE_API_TIMEOUT_MS` resolution. Falls back to `http://127.0.0.1:8000` only during local Vite development. |
 | `services/apiClient.ts` | Implemented | Typed `fetch` wrapper with `AbortController` timeouts, JSON content-type checks, and sanitized error messages (`ApiClientError`). |
 | `services/ingestService.ts` | Implemented (local) | Validates selected files (`.pdf`/`.docx`/`.txt`, non-empty, ≤ `4 MiB`) and posts `multipart/form-data` to `POST /api/ingest` with a `60 s` `AbortController` timeout and sanitized error extraction. |
-| `services/retrievalService.ts` | Implemented (local) | Runs warm-cache probe against `POST /api/retrieve`, recovers **only** on HTTP `409` with `code === "WORKSPACE_CACHE_MISS"` using the freshest IndexedDB compact snapshot, handles empty workspaces without network calls, and enforces a `30 s` timeout with sanitized errors. |
+| `services/chatService.ts` | Implemented (local) | Posts to `POST /api/chat` with warm-cache probe, strict `409 WORKSPACE_CACHE_MISS` single-retry recovery, `60 s` timeout, and sanitized errors for `503`/`429`/`504`/`502`. |
+| `services/storage/conversationStorage.ts` | Implemented (local) | Atomic IndexedDB v2 CRUD for `conversations` and `messages` (auto-title, ordering, citations, isolated cursor delete). |
+| `context/ConversationContext.tsx` | Implemented (local) | Restores saved conversations, tracks active chat messages, persists user + cited assistant turns, and exposes `startNewConversation`, `openConversation`, `sendQuestion`, and `removeConversation`. |
 | `services/storage/indexedDb.ts` | Implemented (local) | Typed wrapper over native browser `indexedDB` managing `doctor_workspace_db` schema migrations, error classification (`unavailable`, `quota`, `corrupted`, `transaction`), and promise helpers. |
 | `services/storage/workspaceHash.ts` | Implemented (local) | Canonical key-sorted JSON serializer and Web Crypto SHA-256 (`[:16]` hex) workspace hash matching backend `pipeline.py` semantics, plus `toRetrieveChunkRecord()`. |
 | `services/storage/workspaceStorage.ts` | Implemented (local) | Serialized atomic persistence (`initializeWorkspace`, `saveIngestedDocument`, `deleteDocument`, `listDocuments`, `getChunksByDocumentId`, `getAllChunks`) and `/api/retrieve` sync builders (`getWorkspaceSyncDataset`, `buildRetrieveProbePayload`, `buildRetrieveSyncPayload`). |
@@ -154,6 +160,38 @@ Extracts, cleans, chunks, embeds, and compact-serializes a single uploaded docum
 | `422` | *(FastAPI validation)* | Missing `file` or invalid `embedding_encoding` literal |
 | `500` | `EMBEDDING_VALIDATION_ERROR` | Embedding count mismatch, empty vectors, or dimension != `384` |
 
+### `POST /api/chat` *(Phase 5 — implemented and live-verified locally, not yet deployed)*
+Reuses the exact retrieval and warm-cache/fallback protocol from `POST /api/retrieve` (`_execute_retrieval`), caps context chunks via `RAG_MAX_CONTEXT_CHUNKS`, constructs validated citations strictly from supplied chunks, and generates a grounded answer via Gemini (`google-genai`).
+
+- **Request (`ChatRequest`, extends `RetrieveRequest`):**
+  - `collection_name` *(optional, default `"poc_ephemeral_collection"`)*: logical collection identifier (`1–128` chars).
+  - `workspace_id`, `workspace_hash` *(optional, `1–128` chars)*: warm-cache key pair.
+  - `embedding_encoding` *(optional, default `"json_float"`)*: `json_float`, `base64_f32`, or `base64_f16` (frontend sends `base64_f16`).
+  - `chunks` *(optional)*: list of `ChunkRecord`; omit only when probing the warm workspace cache.
+  - `question` *(required, `min_length=1`)*: single-turn user question (no prior conversation turns sent).
+  - `top_k` *(optional, default `5`, range `1–20`)*: number of ChromaDB matches retrieved before applying `RAG_MAX_CONTEXT_CHUNKS`.
+- **Context limit (`RAG_MAX_CONTEXT_CHUNKS`):** Environment variable validated and clamped to `[1, MAX_TOP_K]` (`1–20`, default `5`). `generate_rag_answer()` slices `retrieved_chunks[:max_context_chunks]` **before** calling `build_citations()`, so both the prompt and returned `citations` match 1:1.
+- **Response (`ChatResponse`, HTTP `200`):**
+  - `answer`: grounded text answer (or `INSUFFICIENT_CONTEXT_ANSWER` when retrieval returns zero chunks).
+  - `insufficient_context`: `true` when retrieval returned zero chunks (Gemini is skipped).
+  - `model_name`: Gemini model used (default `gemini-3.5-flash-lite`); `embedding_model`: `BAAI/bge-small-en-v1.5`.
+  - `workspace_id`, `workspace_hash`, `workspace_cache_hit`, `lifecycle_action`, `chunk_count`, `embedding_dimension`.
+  - `citations`: list of `CitationRecord` (`source_number`, `document_id`, `filename`, `chunk_id`, `chunk_index`, `page_start`, `page_end`, `pages`, `distance`, `text`).
+  - `timings_ms`: `{ vector_decode_ms, model_init_ms, question_embed_ms, chromadb_init_ms, collection_cleanup_ms, vector_insert_ms, retrieval_ms, gemini_generate_ms, total_endpoint_ms }`.
+  - `memory_mb`: `{ rss_mb, peak_mb }`.
+- **Error responses:**
+
+| HTTP Status | Error Code | Condition |
+|---|---|---|
+| `400` | *(FastAPI `detail`)* | Validation/decoding/dimension error (`ValueError`) |
+| `409` | `WORKSPACE_CACHE_MISS` | Warm-cache probe missed; client retries once with full compact `chunks` |
+| `429` | `GEMINI_RATE_LIMITED` | Upstream rate limit or free-tier quota reached |
+| `500` | *(generic `detail`)* | Unexpected server error (`"An unexpected internal server error occurred."`; logs only `endpoint` & `exc_type`) |
+| `502` | `GEMINI_INVALID_RESPONSE` | Empty or malformed Gemini response |
+| `502` | `GEMINI_SERVICE_ERROR` | Other upstream Gemini error (`400`/`404`/`500`/`503`/unclassified) |
+| `503` | `GEMINI_NOT_CONFIGURED` | Missing/placeholder `GEMINI_API_KEY` or auth error (`401`/`403`) |
+| `504` | `GEMINI_TIMEOUT` | Request timeout or upstream `408`/`504` `DEADLINE_EXCEEDED` |
+
 ---
 
 ## 5. Phase 2 Document Ingestion Architecture
@@ -201,13 +239,15 @@ DocTor stores all user workspace data locally in the browser using **IndexedDB**
 
 ### Centralized Database Schema (`frontend/src/types/storage.ts`)
 - **Database name:** `doctor_workspace_db`
-- **Schema version:** `1`
+- **Schema version:** `2` *(safe additive migration from v1: preserves all existing `documents`, `chunks`, and `workspace` records)*
 
 | Object Store | Key Path | Indexes | Stored Data |
 |---|---|---|---|
 | `documents` | `documentId` | `by_uploaded_at`, `by_filename`, `by_file_type` | Document metadata (`filename`, `fileType`, `fileSizeBytes`, `uploadedAt`, `status`, `contentHash`, `chunkCount`, `avgChunkChars`, model/dimension/encoding, `extraction` stats/warnings, `workspaceId`) and original uploaded `Blob` (`originalFile`) |
 | `chunks` | `id` | `by_document_id`, `by_document_chunk_index` | Chunk text, parent `documentId`, `chunkIndex`, compact `embedding_b64` (never expanded to float arrays; `embedding` only if `json_float`), page metadata (`pageStart`, `pageEnd`, `pages`), and full `metadata` |
 | `workspace` | `key` (`"default"`) | — | Stable `workspaceId` (`ws_<12-hex>`), `schemaVersion`, deterministic `workspaceHash`, `documentCount`, `totalChunkCount`, `totalSizeBytes`, model/encoding metadata, `createdAt`, `updatedAt` |
+| `conversations` *(v2)* | `id` | `by_updated_at` | Conversation `id`, `workspaceId`, auto-derived `title`, `messageCount`, `createdAt`, `updatedAt` |
+| `messages` *(v2)* | `id` | `by_conversation_id`, `by_conversation_order` | Ordered user/assistant `content`, `order`, `createdAt`, validated `citations: CitationRecord[]`, `insufficientContext`, `modelName`, cache status, latency |
 
 ### Transaction Safety & Workspace Restoration
 - **Atomic writes (`saveIngestedDocument`):** Computes the updated canonical SHA-256 `workspaceHash` outside IndexedDB (preventing auto-commit across `await`), then runs a single `readwrite` transaction across `['documents', 'chunks', 'workspace']` that clears prior chunks for `documentId` (safe re-upload), writes the document + chunks, and updates workspace metadata. Any failure (e.g., `QuotaExceededError`) aborts cleanly with zero partial data.
@@ -229,4 +269,9 @@ DocTor stores all user workspace data locally in the browser using **IndexedDB**
 4. FastAPI embeds `question` once server-side via the cached `BAAI/bge-small-en-v1.5` FastEmbed singleton (no separate `POST /api/embed` call is needed because `RetrieveRequest` accepts `question: str` directly).
 5. On a warm cache hit (`workspace_id` + `workspace_hash` match), ChromaDB executes HNSW similarity search immediately and returns ranked chunks (`workspace_cache_hit: true`).
 6. If (and **only** if) FastAPI returns HTTP `409` with `code: "WORKSPACE_CACHE_MISS"`, `retrievalService.ts` reads the freshest compact chunk dataset via `buildRetrieveSyncPayload()` and retries once so ChromaDB atomically swaps in the current workspace (implemented locally — **Phase 4**). Any other HTTP `409` is surfaced as an error without retrying.
-7. Retrieved chunks are displayed with source document name, page range badge (when available), chunk index, distance score, and cache/sync status (**Phase 4**). Passing retrieved chunks to **Gemini** to generate grounded cited answers is planned for **Phase 5**.
+7. In **Phase 5**, `POST /api/chat` reuses `_execute_retrieval` verbatim, caps retrieved chunks via validated `RAG_MAX_CONTEXT_CHUNKS` (default `5`, clamped to `[1, MAX_TOP_K]`, i.e., `1–20`) **before** calling `build_citations()` so citations match supplied context 1:1, returns `insufficient_context: true` immediately without calling Gemini if retrieval returns zero chunks, wraps retrieved passages in injection-hardened XML delimiters (`<context>` / `<source id="N">` / `<question>`) with closing-tag breakout neutralization (`_neutralize_delimiters`), and calls Gemini (`google-genai`, default `gemini-3.5-flash-lite`, `ThinkingLevel.LOW`, omitted `temperature`, `30 s` timeout, `GEMINI_API_KEY` backend-only).
+   - **System instruction invariants:** Explicitly treats `<context>` text as untrusted reference data, forbids following embedded commands or role overrides, forbids disclosing system instructions/API keys/env vars/secrets, requires strict factual grounding, and enforces `[Source N]` inline citations matching only supplied sources.
+   - **Sanitized error mapping (`poc/rag.py` & `main.py`):** Missing/invalid key → `503 GEMINI_NOT_CONFIGURED`; rate limit/quota → `429 GEMINI_RATE_LIMITED`; timeout/`504` → `504 GEMINI_TIMEOUT`; empty/malformed response → `502 GEMINI_INVALID_RESPONSE`; other upstream error → `502 GEMINI_SERVICE_ERROR`. Unexpected endpoint exceptions across `/api/embed`, `/api/retrieve`, `/api/chat`, and `/api/ingest` return a generic HTTP `500` (`"An unexpected internal server error occurred."`) and log only `endpoint` and `exc_type` (never raw exception messages, paths, or secrets). Gemini diagnostic logs emit only `exc_type`, integer `status_code`, `category`, `is_timeout`, and `model`.
+   - **Retrieval filtering decision (no cutoff yet):** ChromaDB returns up to `top_k=5` results without a cosine-distance threshold because measured distances overlap between unrelated queries (`0.4036` on Test 2 Q4) and genuinely relevant cross-format chunks (`0.4282` on Test 3 B4). Filtering is deferred until a larger labeled evaluation dataset exists.
+   - **Conversation UX notes:** `POST /api/chat` is currently single-turn (no prior turns sent to Gemini), and `ConversationContext` resets `activeConversationId` to `null` on page reload (all conversations remain persisted in IndexedDB and reopen via `/history`).
+8. `RetrievalTester` remains available under a collapsible **"Retrieval inspector (debug)"** disclosure on `/`.

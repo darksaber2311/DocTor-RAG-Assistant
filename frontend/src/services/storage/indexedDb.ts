@@ -94,6 +94,30 @@ function applySchemaMigrations(db: IDBDatabase): void {
       keyPath: 'key',
     });
   }
+
+  // Schema v2: add separate stores for conversation history without touching v1 workspace data.
+  if (!db.objectStoreNames.contains(STORE_NAMES.conversations)) {
+    const convStore = db.createObjectStore(STORE_NAMES.conversations, {
+      keyPath: 'id',
+    });
+    convStore.createIndex(INDEX_NAMES.conversationsByUpdatedAt, 'updatedAt', {
+      unique: false,
+    });
+  }
+
+  if (!db.objectStoreNames.contains(STORE_NAMES.messages)) {
+    const msgStore = db.createObjectStore(STORE_NAMES.messages, {
+      keyPath: 'id',
+    });
+    msgStore.createIndex(INDEX_NAMES.messagesByConversationId, 'conversationId', {
+      unique: false,
+    });
+    msgStore.createIndex(
+      INDEX_NAMES.messagesByConversationOrder,
+      ['conversationId', 'order'],
+      { unique: false },
+    );
+  }
 }
 
 /**

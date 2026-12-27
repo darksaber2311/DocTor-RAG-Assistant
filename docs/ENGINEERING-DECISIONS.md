@@ -79,7 +79,7 @@ This document records the core architectural decisions behind DocTor, the techni
 
 ## 7. IndexedDB as Source of Truth & `409` Cache-Miss Recovery
 
-- **Decision (backend implemented; IndexedDB client planned):** Keep the browser's **IndexedDB** as the persistent source of truth for documents, chunks, and precomputed embeddings. Treat Vercel instance RAM strictly as a best-effort cache.
+- **Decision (original Phase 0–0.3 decision; IndexedDB client implemented in Phase 3):** Keep the browser's **IndexedDB** as the persistent source of truth for documents, chunks, and precomputed embeddings. Treat Vercel instance RAM strictly as a best-effort cache.
 - **Rationale:**
   - Eliminates paid persistent database infrastructure and keeps user document data client-side by default.
   - Lightweight probes (`181–182 bytes`) deliver **`~20–24 ms`** server time (`~529–559 ms` RTT) on warm cache hits.
@@ -135,7 +135,7 @@ This document records the core architectural decisions behind DocTor, the techni
 
 - **Decision:** Extract PDFs page by page using 1-based page indices, track exact `(start, end, page_number)` character spans across cleaned segments, and attach `page_start`, `page_end`, and `pages` to every PDF chunk's metadata. Empty pages are recorded in `extraction.empty_pages` with a warning when mixed with text pages.
 - **Rationale:**
-  - Enables accurate page-level UI previews now and reliable source citations once retrieval and Gemini answer generation are connected.
+  - *(Phase 2 context)* Designed to enable accurate page-level UI previews and reliable source citations in later retrieval and generation phases (now implemented locally in Phases 4 and 5).
 
 ---
 
@@ -162,7 +162,7 @@ This document records the core architectural decisions behind DocTor, the techni
 - **Decision:** Default `POST /api/ingest` responses to `embedding_encoding="base64_f16"` (while still supporting `base64_f32` and `json_float`), and alias `IngestedChunk = ChunkRecord` in `poc/schemas.py`.
 - **Rationale:**
   - Verified on 18 synthetic chunks: `base64_f16` reduced raw JSON response size from `158,044 bytes` (`json_float`) and `49,722 bytes` (`base64_f32`) down to `31,290 bytes` (**5.05× smaller** than JSON floats) with cosine similarity `0.99999997` against `float32`.
-  - Matches Phase 0.1–0.3 `/api/retrieve` contracts verbatim so ingested chunks can pass directly into retrieval and future Phase 3 IndexedDB storage with zero schema transformation.
+  - *(Phase 2 context)* Matched Phase 0.1–0.3 `/api/retrieve` contracts verbatim so ingested chunks could pass directly into retrieval and the then-planned Phase 3 IndexedDB storage with zero schema transformation (now implemented locally).
 
 ---
 
@@ -178,7 +178,7 @@ This document records the core architectural decisions behind DocTor, the techni
 
 ## 18. Three-Store IndexedDB Schema & Atomic Cursor Deletion
 
-- **Decision:** Use three object stores in `doctor_workspace_db` (schema version `1`): `documents` (keyed by `documentId`), `chunks` (keyed by `id` with `by_document_id` and `['documentId', 'chunkIndex']` indexes), and `workspace` (single metadata record keyed by `"default"`).
+- **Decision (Phase 3 v1 schema; extended to v2 in Decision #25):** Initially use three object stores in `doctor_workspace_db` (schema version `1`): `documents` (keyed by `documentId`), `chunks` (keyed by `id` with `by_document_id` and `['documentId', 'chunkIndex']` indexes), and `workspace` (single metadata record keyed by `"default"`). *See Decision #25 for the additive v1 → v2 migration adding `conversations` and `messages` (5 stores total).*
 - **Rationale:**
   - Separating `documents` from `chunks` allows fast startup listing and dashboard counts without deserializing all chunk text and embedding strings.
   - Deleting a document uses a single `readwrite` transaction across all three stores with an `IDBKeyRange.only(documentId)` cursor on `by_document_id`, guaranteeing no orphaned chunks and leaving all other documents untouched.
@@ -219,3 +219,69 @@ This document records the core architectural decisions behind DocTor, the techni
   - Prevents masking unrelated HTTP `409` conflicts or looping infinitely if the backend repeatedly reports a cache miss.
   - Reading IndexedDB at retry time ensures the synchronized snapshot reflects any document upload or deletion that completed right before the retry.
   - Keeps existing `apiClient.ts` and backend contracts completely untouched while preserving sanitized error reporting and a `30 s` request timeout.
+
+---
+
+## 23. Phase 5 Direct `google-genai` SDK & `gemini-3.5-flash-lite` Selection
+
+- **Decision:** Integrate Gemini directly via the official `google-genai` Python SDK (`poc/rag.py`, default model `gemini-3.5-flash-lite` via `GEMINI_MODEL`, `ThinkingLevel.LOW`, default sampling with no explicit `temperature`, `30 s` timeout) instead of adding LangChain.
+- **Rationale:**
+  - Keeps the serverless Python bundle leaner on Vercel Hobby (avoiding extra abstraction packages when FastAPI + FastEmbed + ChromaDB already handle orchestration cleanly).
+  - Reads `GEMINI_API_KEY` dynamically on the backend only and passes an explicit millisecond timeout via `types.HttpOptions(timeout=timeout_ms)` (also propagated as `X-Server-Timeout: 30` with zero silent SDK retries).
+  - Controlled live testing on two separate Google Cloud projects showed persistent upstream `503`/`504` failures on `gemini-3.8-flash` (both default `medium` and `LOW` thinking, including standalone SDK calls) and `gemini-3.6-flash`, whereas `gemini-3.5-flash-lite` with `ThinkingLevel.LOW` and omitted `temperature` returned `200 OK` in `1.62 s` standalone and passed all Phase 5 Live Tests 1–3 (`~1.4–2.7 s` warm backend latency).
+
+---
+
+## 24. Server-Built Validated Citations & Insufficient-Context Guard
+
+- **Decision:** Construct `CitationRecord` objects exclusively from actual ChromaDB `RetrievedChunk` metadata (`document_id`, `filename`, `chunk_id`, `page_start`, `page_end`, `pages`, `distance`, `text`) in `poc/rag.py::build_citations()`, and return `insufficient_context=True` immediately without calling Gemini when retrieval returns zero chunks.
+- **Rationale:**
+  - Prevents the LLM from fabricating filenames, page numbers, chunk IDs, or quotations.
+  - Saves Gemini free-tier quota and avoids unsupported general-knowledge answers on empty retrieval.
+  - Preserves existing ChromaDB retrieval behavior (no hardcoded cosine-distance threshold introduced in Phase 5).
+
+---
+
+## 25. Additive IndexedDB v1 → v2 Migration for Separate Conversation Stores
+
+- **Decision:** Bump `DB_SCHEMA_VERSION` from `1` to `2` and add two new object stores (`conversations` and `messages`) alongside the untouched v1 stores (`documents`, `chunks`, `workspace`).
+- **Rationale:**
+  - Existing user documents, chunks, compact embeddings, and `workspaceHash` remain completely intact across upgrades.
+  - Separating chat history from workspace document data ensures deleting or creating conversations never alters `workspaceHash` or forces ChromaDB cache invalidation.
+
+---
+
+## 26. Prompt-Injection Hardening via XML Delimiters & Untrusted-Data Rules
+
+- **Decision:** Frame retrieved passages inside `<context>` / `<source id="N">` XML tags and the user query inside `<question>` tags in `poc/rag.py::build_rag_prompt()`, neutralize embedded closing tags (`</context>`, `</source>`, `</question>`) inside untrusted text, and strengthen `SYSTEM_INSTRUCTION` to explicitly mark `<context>` as untrusted reference data that can never override system rules or authorize secret disclosure.
+- **Rationale:**
+  - Aligns directly with Google's Gemini 3 prompting guidance without altering API contracts, retrieval behavior, `build_citations()`, or model parameters.
+  - Preserves legitimate technical symbols (only closing delimiter tags are neutralized) while preventing trivial tag-breakout injection.
+
+---
+
+## 27. Defer Hardcoded Cosine-Distance Threshold (Insufficient Calibration Evidence)
+
+- **Decision:** Keep ChromaDB returning up to `top_k=5` chunks with no hardcoded cosine-distance cutoff.
+- **Rationale:**
+  - Empirical comparison across Phase 0.1 enterprise benchmarks (`top-1` relevant distances `0.1337–0.2934`, runner-up `0.3490`) and Phase 5 Live Tests 1–3 showed an **actual distance overlap**: an unrelated question (Live Test 2 Q4, `"registered office address"`) returned `0.4036`, which is **closer** than a genuinely relevant cross-format DOCX chunk (Live Test 3 B4, `0.4282`).
+  - Picking a static cutoff from small synthetic fixtures would risk silently dropping valid cross-document recall. Calibration should wait for a larger multi-domain labeled dataset containing both positive multi-hop queries and negative out-of-scope queries.
+
+---
+
+## 28. Enforce `RAG_MAX_CONTEXT_CHUNKS` Before Citation Construction
+
+- **Decision:** Keep `RAG_MAX_CONTEXT_CHUNKS` (default `5`, clamped to `[1, MAX_TOP_K]`, i.e., `1–20`) and enforce it dynamically in `poc/rag.py::get_rag_max_context_chunks()` and `generate_rag_answer()` by slicing `retrieved_chunks[:max_context_chunks]` **before** calling `build_citations()`.
+- **Rationale:**
+  - Prevents dead configuration while keeping default `top_k=5` behavior completely unchanged.
+  - Guarantees prompt context size stays bounded even if a caller passes a larger `top_k` (up to `20`), keeping Gemini token usage predictable on the free tier.
+  - Slicing prior to `build_citations()` guarantees citations correspond **1:1** to chunks actually supplied as context.
+
+---
+
+## 29. Sanitize Generic HTTP `500` Responses Without Leaking Diagnostics
+
+- **Decision:** Route unexpected `except Exception` blocks across `/api/embed`, `/api/retrieve`, `/api/chat`, and `/api/ingest` through `main.py::_internal_server_error(endpoint, exc)`, which logs only `endpoint` and `exc_type` at `ERROR` level and returns HTTP `500` with `"An unexpected internal server error occurred."`.
+- **Rationale:**
+  - Prevents accidental exposure of filesystem paths, API keys, authorization headers, environment variables, or stack traces to API clients or logs.
+  - Preserves all specific application error mappings (`400`, `409 WORKSPACE_CACHE_MISS`, `413/415/422` ingestion errors, and `503/429/504/502` Gemini errors).

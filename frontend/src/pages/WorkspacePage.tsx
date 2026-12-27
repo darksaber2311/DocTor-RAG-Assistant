@@ -1,13 +1,15 @@
-import { Database, SearchCheck, Sparkles } from 'lucide-react';
+import { ChevronDown, ChevronUp, Database, SearchCheck, Sparkles } from 'lucide-react';
+import { useState } from 'react';
+import { ChatWorkspace } from '../components/ChatWorkspace';
 import { EmptyDocumentsState } from '../components/EmptyDocumentsState';
 import { RetrievalTester } from '../components/RetrievalTester';
 
-const UPCOMING_PILLARS = [
+const ARCHITECTURE_PILLARS = [
   {
     icon: Database,
     title: 'Client-side knowledge store',
     description:
-      'Documents and compact embeddings are stored locally in your browser via IndexedDB.',
+      'Documents, compact embeddings, and chat history are stored locally in your browser via IndexedDB.',
   },
   {
     icon: SearchCheck,
@@ -19,11 +21,13 @@ const UPCOMING_PILLARS = [
     icon: Sparkles,
     title: 'Grounded assistant answers',
     description:
-      'Responses will be synthesized exclusively from your retrieved workspace context in a later phase.',
+      'Gemini generates answers strictly from retrieved passages with verifiable source citations.',
   },
 ];
 
 export function WorkspacePage() {
+  const [showRetrievalInspector, setShowRetrievalInspector] = useState(false);
+
   return (
     <div className="mx-auto max-w-3xl space-y-6">
       <section className="space-y-2">
@@ -34,22 +38,41 @@ export function WorkspacePage() {
           Welcome to DocTor
         </h1>
         <p className="max-w-2xl text-sm leading-relaxed text-slate-600">
-          Your documents. One intelligent assistant. DocTor brings your organization&apos;s
-          knowledge into a clean, focused workspace built for fast, accurate retrieval
-          without unnecessary infrastructure overhead.
+          Your documents. One intelligent assistant. Ask questions across your
+          uploaded knowledge base and inspect grounded, citation-backed answers.
         </p>
       </section>
 
       <EmptyDocumentsState />
 
-      <RetrievalTester />
+      <ChatWorkspace />
 
-      <section aria-label="Planned capabilities">
+      {/* Keep Phase 4 raw retrieval tester accessible as a collapsible inspection tool */}
+      <div className="space-y-3">
+        <button
+          type="button"
+          onClick={() => setShowRetrievalInspector((prev) => !prev)}
+          aria-expanded={showRetrievalInspector}
+          className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-50 hover:text-slate-900"
+        >
+          <SearchCheck className="h-3.5 w-3.5 text-indigo-600" />
+          Retrieval inspector (debug)
+          {showRetrievalInspector ? (
+            <ChevronUp className="h-3.5 w-3.5" />
+          ) : (
+            <ChevronDown className="h-3.5 w-3.5" />
+          )}
+        </button>
+
+        {showRetrievalInspector && <RetrievalTester />}
+      </div>
+
+      <section aria-label="Architecture overview">
         <h2 className="mb-3 text-xs font-semibold uppercase tracking-wider text-slate-400">
-          Planned architecture overview
+          Architecture overview
         </h2>
         <div className="grid gap-3 sm:grid-cols-3">
-          {UPCOMING_PILLARS.map(({ icon: Icon, title, description }) => (
+          {ARCHITECTURE_PILLARS.map(({ icon: Icon, title, description }) => (
             <div
               key={title}
               className="rounded-xl border border-slate-200 bg-white p-4"

@@ -6,6 +6,7 @@ import {
   X,
 } from 'lucide-react';
 import { NavLink } from 'react-router-dom';
+import { useConversations } from '../context/ConversationContext';
 import { useWorkspace } from '../context/WorkspaceContext';
 import type { ConnectionState } from '../types/api';
 import { ConnectionStatus } from './ConnectionStatus';
@@ -32,7 +33,9 @@ const NAV_ITEMS = [
 
 export function Sidebar({ health, onNavigate, onCloseMobile }: SidebarProps) {
   const { metadata } = useWorkspace();
+  const { conversations } = useConversations();
   const docCount = metadata?.documentCount ?? 0;
+  const convCount = conversations.length;
 
   return (
     <aside className="flex h-full w-64 flex-col border-r border-slate-200 bg-white">
@@ -81,7 +84,12 @@ export function Sidebar({ health, onNavigate, onCloseMobile }: SidebarProps) {
                     {docCount}
                   </span>
                 )}
-                {to !== '/' && to !== '/documents' && (
+                {to === '/history' && convCount > 0 && (
+                  <span className="rounded bg-indigo-50 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-700">
+                    {convCount}
+                  </span>
+                )}
+                {to !== '/' && to !== '/documents' && to !== '/history' && (
                   <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-500">
                     Soon
                   </span>
@@ -101,7 +109,7 @@ export function Sidebar({ health, onNavigate, onCloseMobile }: SidebarProps) {
           onRetry={health.retry}
         />
         <p className="mt-2.5 px-1 text-[10px] font-medium text-slate-400">
-          Phase 3 &middot; Local IndexedDB
+          Phase 5 &middot; RAG Assistant
         </p>
       </div>
     </aside>

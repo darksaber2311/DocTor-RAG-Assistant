@@ -50,3 +50,8 @@ MIN_CHUNK_SIZE_CHARS = 100
 MAX_CHUNK_SIZE_CHARS = 4000
 EXPECTED_EMBEDDING_DIM = int(os.getenv("EXPECTED_EMBEDDING_DIM", "384"))
 DEFAULT_INGEST_ENCODING = os.getenv("DEFAULT_INGEST_ENCODING", "base64_f16")
+
+# Phase 5 Gemini RAG answer generation settings (backend only).
+GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
+GEMINI_TIMEOUT_SECONDS = max(1, int(os.getenv("GEMINI_TIMEOUT_SECONDS", "30")))
+RAG_MAX_CONTEXT_CHUNKS = max(1, min(MAX_TOP_K, int(os.getenv("RAG_MAX_CONTEXT_CHUNKS", "5"))))

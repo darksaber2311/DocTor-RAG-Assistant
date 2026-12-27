@@ -188,3 +188,40 @@ class IngestResponse(BaseModel):
     chunks: List[IngestedChunk]
     timings_ms: Dict[str, float]
     memory_mb: Dict[str, Optional[float]]
+
+
+class ChatRequest(RetrieveRequest):
+    """Request payload for Phase 5 RAG answer generation (same sync/probe contract as /api/retrieve)."""
+
+
+class CitationRecord(BaseModel):
+    """Validated source citation constructed strictly from retrieved ChromaDB chunks."""
+
+    source_number: int = Field(..., ge=1)
+    document_id: Optional[str] = None
+    filename: str
+    chunk_id: str
+    chunk_index: Optional[int] = None
+    page_start: Optional[int] = None
+    page_end: Optional[int] = None
+    pages: List[int] = Field(default_factory=list)
+    distance: float
+    text: str
+
+
+class ChatResponse(BaseModel):
+    """Grounded RAG answer and validated citations returned by POST /api/chat."""
+
+    answer: str
+    insufficient_context: bool
+    model_name: str
+    embedding_model: str
+    workspace_id: Optional[str] = None
+    workspace_hash: Optional[str] = None
+    workspace_cache_hit: bool = False
+    lifecycle_action: Optional[str] = None
+    chunk_count: int
+    embedding_dimension: int
+    citations: List[CitationRecord]
+    timings_ms: Dict[str, float]
+    memory_mb: Dict[str, Optional[float]]

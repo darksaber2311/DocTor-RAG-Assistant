@@ -1,4 +1,5 @@
 import type {
+  CitationRecord,
   EmbeddingEncoding,
   ExtractionStats,
   IngestedChunk,
@@ -6,13 +7,15 @@ import type {
 
 /** Centralized IndexedDB configuration. */
 export const DB_NAME = 'doctor_workspace_db';
-export const DB_SCHEMA_VERSION = 1;
+export const DB_SCHEMA_VERSION = 2;
 export const WORKSPACE_META_KEY = 'default';
 
 export const STORE_NAMES = {
   documents: 'documents',
   chunks: 'chunks',
   workspace: 'workspace',
+  conversations: 'conversations',
+  messages: 'messages',
 } as const;
 
 export const INDEX_NAMES = {
@@ -21,6 +24,9 @@ export const INDEX_NAMES = {
   documentsByFileType: 'by_file_type',
   chunksByDocumentId: 'by_document_id',
   chunksByDocumentChunkIndex: 'by_document_chunk_index',
+  conversationsByUpdatedAt: 'by_updated_at',
+  messagesByConversationId: 'by_conversation_id',
+  messagesByConversationOrder: 'by_conversation_order',
 } as const;
 
 export type DocumentStorageStatus = 'ready' | 'error';
@@ -121,4 +127,30 @@ export class StorageError extends Error {
     this.kind = kind;
     this.cause = cause;
   }
+}
+
+export type ChatMessageRole = 'user' | 'assistant';
+
+export interface StoredConversation {
+  id: string;
+  workspaceId: string | null;
+  title: string;
+  messageCount: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface StoredMessage {
+  id: string;
+  conversationId: string;
+  role: ChatMessageRole;
+  content: string;
+  order: number;
+  createdAt: string;
+  citations: CitationRecord[];
+  insufficientContext: boolean;
+  modelName?: string | null;
+  cacheHit?: boolean;
+  recoveredFromCacheMiss?: boolean;
+  totalEndpointMs?: number | null;
 }

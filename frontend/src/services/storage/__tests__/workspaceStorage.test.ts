@@ -135,7 +135,9 @@ describe('Phase 3 IndexedDB workspace storage', () => {
     expect(db.version).toBe(DB_SCHEMA_VERSION);
     expect(Array.from(db.objectStoreNames).sort()).toEqual([
       STORE_NAMES.chunks,
+      STORE_NAMES.conversations,
       STORE_NAMES.documents,
+      STORE_NAMES.messages,
       STORE_NAMES.workspace,
     ]);
 

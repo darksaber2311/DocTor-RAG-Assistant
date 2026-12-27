@@ -8,6 +8,7 @@ Exposes:
                            best-effort warm workspace cache & HTTP 409 fallback signal
 """
 
+import logging
 import os
 import sys
 import time
@@ -31,7 +32,10 @@ from poc.encoding import EmbeddingEncoding, decode_vector
 from poc.ingestion.exceptions import FileTooLargeError, IngestionError
 from poc.ingestion.pipeline import ingest_document
 from poc.metrics import get_memory_usage_mb
+from poc.rag import RagError, generate_rag_answer
 from poc.schemas import (
+    ChatRequest,
+    ChatResponse,
     EmbedRequest,
     EmbedResponse,
     IngestResponse,
@@ -64,6 +68,18 @@ app.add_middleware(
 _PROCESS_START_EPOCH = time.time()
 _REQUEST_COUNT = 0
 _APP_IMPORT_MS = round((time.perf_counter() - _APP_IMPORT_START) * 1000.0, 2)
+logger = logging.getLogger(__name__)
+GENERIC_INTERNAL_ERROR_DETAIL = "An unexpected internal server error occurred."
+
+
+def _internal_server_error(endpoint: str, exc: Exception) -> HTTPException:
+    """Log sanitized server-side error type and return a generic HTTP 500 error."""
+    logger.error(
+        "Unexpected endpoint error: endpoint=%s exc_type=%s",
+        endpoint,
+        type(exc).__name__,
+    )
+    return HTTPException(status_code=500, detail=GENERIC_INTERNAL_ERROR_DETAIL)
 
 
 @app.get("/api/health")
@@ -136,7 +152,7 @@ def embed_endpoint(payload: EmbedRequest) -> EmbedResponse:
     except HTTPException:
         raise
     except Exception as exc:
-        raise HTTPException(status_code=500, detail=f"Embedding failed: {exc}") from exc
+        raise _internal_server_error("/api/embed", exc) from exc
 
 
 def _decode_chunks(payload: RetrieveRequest) -> tuple[
@@ -179,6 +195,66 @@ def _decode_chunks(payload: RetrieveRequest) -> tuple[
     return ids, documents, embeddings, metadatas, decode_ms
 
 
+def _execute_retrieval(payload: RetrieveRequest):
+    """Shared retrieval flow reused by /api/retrieve and /api/chat."""
+    decode_ms = 0.0
+    ids = documents = embeddings = metadatas = None
+    cache_state = get_workspace_cache_status()
+    has_matching_warm_cache = bool(
+        payload.workspace_id
+        and payload.workspace_hash
+        and cache_state["loaded"]
+        and cache_state["workspace_id"] == payload.workspace_id
+        and cache_state["workspace_hash"] == payload.workspace_hash
+    )
+    if not has_matching_warm_cache and payload.chunks:
+        ids, documents, embeddings, metadatas, decode_ms = _decode_chunks(payload)
+
+    q_vector, model_init_now, model_init_ms, q_embed_ms = embed_question(
+        payload.question
+    )
+
+    results, chroma_timings, cache_hit, chunk_count, chunk_dim, lifecycle_action = (
+        retrieve_with_ephemeral_chroma(
+            collection_name=payload.collection_name,
+            ids=ids,
+            documents=documents,
+            embeddings=embeddings,
+            metadatas=metadatas,
+            question_embedding=q_vector,
+            top_k=payload.top_k,
+            workspace_id=payload.workspace_id,
+            workspace_hash=payload.workspace_hash,
+        )
+    )
+    return (
+        results,
+        decode_ms,
+        model_init_now,
+        model_init_ms,
+        q_embed_ms,
+        chroma_timings,
+        cache_hit,
+        chunk_count,
+        chunk_dim,
+        lifecycle_action,
+    )
+
+
+def _workspace_cache_miss_response(
+    payload: RetrieveRequest, exc: WorkspaceCacheMissError
+) -> JSONResponse:
+    return JSONResponse(
+        status_code=409,
+        content={
+            "code": "WORKSPACE_CACHE_MISS",
+            "message": str(exc),
+            "workspace_id": payload.workspace_id,
+            "workspace_hash": payload.workspace_hash,
+        },
+    )
+
+
 @app.post("/api/retrieve", response_model=RetrieveResponse)
 def retrieve_endpoint(payload: RetrieveRequest):
     """Test D / Phase 0.1: Retrieve via ephemeral ChromaDB with compact vector & cache support."""
@@ -187,37 +263,18 @@ def retrieve_endpoint(payload: RetrieveRequest):
 
     total_start = time.perf_counter()
     try:
-        # Avoid decoding chunks if the requested workspace is already warm in memory.
-        decode_ms = 0.0
-        ids = documents = embeddings = metadatas = None
-        cache_state = get_workspace_cache_status()
-        has_matching_warm_cache = bool(
-            payload.workspace_id
-            and payload.workspace_hash
-            and cache_state["loaded"]
-            and cache_state["workspace_id"] == payload.workspace_id
-            and cache_state["workspace_hash"] == payload.workspace_hash
-        )
-        if not has_matching_warm_cache and payload.chunks:
-            ids, documents, embeddings, metadatas, decode_ms = _decode_chunks(payload)
-
-        q_vector, model_init_now, model_init_ms, q_embed_ms = embed_question(
-            payload.question
-        )
-
-        results, chroma_timings, cache_hit, chunk_count, chunk_dim, lifecycle_action = (
-            retrieve_with_ephemeral_chroma(
-                collection_name=payload.collection_name,
-                ids=ids,
-                documents=documents,
-                embeddings=embeddings,
-                metadatas=metadatas,
-                question_embedding=q_vector,
-                top_k=payload.top_k,
-                workspace_id=payload.workspace_id,
-                workspace_hash=payload.workspace_hash,
-            )
-        )
+        (
+            results,
+            decode_ms,
+            model_init_now,
+            model_init_ms,
+            q_embed_ms,
+            chroma_timings,
+            cache_hit,
+            chunk_count,
+            chunk_dim,
+            lifecycle_action,
+        ) = _execute_retrieval(payload)
 
         total_ms = round((time.perf_counter() - total_start) * 1000.0, 2)
         status = get_model_status()
@@ -246,21 +303,79 @@ def retrieve_endpoint(payload: RetrieveRequest):
             memory_mb=get_memory_usage_mb(),
         )
     except WorkspaceCacheMissError as exc:
-        return JSONResponse(
-            status_code=409,
-            content={
-                "code": "WORKSPACE_CACHE_MISS",
-                "message": str(exc),
-                "workspace_id": payload.workspace_id,
-                "workspace_hash": payload.workspace_hash,
+        return _workspace_cache_miss_response(payload, exc)
+    except HTTPException:
+        raise
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise _internal_server_error("/api/retrieve", exc) from exc
+
+
+@app.post("/api/chat", response_model=ChatResponse)
+def chat_endpoint(payload: ChatRequest):
+    """Phase 5: Retrieve via ChromaDB and generate a grounded answer with Gemini."""
+    global _REQUEST_COUNT
+    _REQUEST_COUNT += 1
+
+    total_start = time.perf_counter()
+    try:
+        (
+            results,
+            decode_ms,
+            _model_init_now,
+            model_init_ms,
+            q_embed_ms,
+            chroma_timings,
+            cache_hit,
+            chunk_count,
+            chunk_dim,
+            lifecycle_action,
+        ) = _execute_retrieval(payload)
+
+        answer, insufficient_context, citations, gemini_model, gen_ms = (
+            generate_rag_answer(
+                question=payload.question,
+                retrieved_chunks=results,
+            )
+        )
+
+        total_ms = round((time.perf_counter() - total_start) * 1000.0, 2)
+        return ChatResponse(
+            answer=answer,
+            insufficient_context=insufficient_context,
+            model_name=gemini_model,
+            embedding_model=MODEL_NAME,
+            workspace_id=payload.workspace_id,
+            workspace_hash=payload.workspace_hash,
+            workspace_cache_hit=cache_hit,
+            lifecycle_action=lifecycle_action,
+            chunk_count=chunk_count,
+            embedding_dimension=chunk_dim,
+            citations=citations,
+            timings_ms={
+                "vector_decode_ms": decode_ms,
+                "model_init_ms": model_init_ms,
+                "question_embed_ms": q_embed_ms,
+                **chroma_timings,
+                "gemini_generate_ms": gen_ms,
+                "total_endpoint_ms": total_ms,
             },
+            memory_mb=get_memory_usage_mb(),
+        )
+    except WorkspaceCacheMissError as exc:
+        return _workspace_cache_miss_response(payload, exc)
+    except RagError as exc:
+        return JSONResponse(
+            status_code=exc.status_code,
+            content={"code": exc.code, "detail": exc.message},
         )
     except HTTPException:
         raise
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:
-        raise HTTPException(status_code=500, detail=f"Retrieval failed: {exc}") from exc
+        raise _internal_server_error("/api/chat", exc) from exc
 
 
 _READ_CHUNK_BYTES = 64 * 1024
@@ -317,4 +432,4 @@ async def ingest_endpoint(
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:
-        raise HTTPException(status_code=500, detail=f"Document ingestion failed: {exc}") from exc
+        raise _internal_server_error("/api/ingest", exc) from exc

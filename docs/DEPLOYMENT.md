@@ -9,7 +9,7 @@ This document covers DocTor's actual backend deployment on Vercel's free Hobby p
 | Component | Status | Platform | URL / Identifier |
 |---|---|---|---|
 | **Backend API — Phase 0–0.3** (`main.py`, `poc/`) | Deployed & validated | Vercel Hobby (`iad1`, Python `3.12.16`) | `https://doctor-rag.vercel.app` (project `doctor-rag`, ID `prj_3G6T3nuxc0K4J9hnIjBC30rhS9ln`) |
-| **Backend API — Phase 2 ingestion** (`POST /api/ingest`, `poc/ingestion/`) | Verified locally (not yet deployed) | Planned update to `doctor-rag` | Local `http://127.0.0.1:8000` |
+| **Backend API — Phases 2 & 5** (`POST /api/ingest`, `POST /api/chat`, `poc/ingestion/`, `poc/rag.py`) | Verified locally incl. live Gemini (not yet deployed) | Planned update to `doctor-rag` | Local `http://127.0.0.1:8000` |
 | **Frontend App** (`frontend/`) | Local only (not yet deployed) | Planned separate Vercel Hobby project | Proposed name: `doctor-web` |
 
 No paid features, billing upgrades, or Vercel Large Functions opt-ins are enabled.
@@ -19,7 +19,7 @@ No paid features, billing upgrades, or Vercel Large Functions opt-ins are enable
 ## 2. Backend Deployment Configuration
 
 - **Zero-config detection:** No `vercel.json` is used at the repository root. Vercel detects FastAPI automatically via `main.py` (exposing `app`) and `requirements.txt`, targeting Python `3.12` via `.python-version`.
-- **Production vs. dev dependencies:** `requirements.txt` contains `fastapi`, `fastembed`, `chromadb`, and (added locally in Phase 2, not yet deployed) `pypdf`, `python-docx`, and `python-multipart`. Local-only tools (`uvicorn`, `httpx`) live in `requirements-dev.txt`.
+- **Production vs. dev dependencies:** `requirements.txt` contains `fastapi`, `fastembed`, `chromadb`, and (added locally in Phases 2 & 5, not yet deployed) `pypdf`, `python-docx`, `python-multipart`, and `google-genai`. Local-only tools (`uvicorn`, `httpx`) live in `requirements-dev.txt`.
 - **Upload exclusions (`.vercelignore`):** Excludes `.venv/`, `__pycache__/`, `*.py[cod]`, `.git/`, `.gitignore`, `benchmarks/`, `tests/`, `frontend/`, `fastembed_cache/`, `model_cache/`, `README.md`, `.env*`, and `requirements-dev.txt`.
 - **Actual live bundle size (Phase 0–0.3, from Vercel build logs; pre-Phase 2 deps):**
   - Raw Python dependency bundle: **`382.13 MB`** (triggers Vercel's automatic optimization: *"Bundle size (382.13 MB) exceeds the standard size; optimizing dependencies."*).
@@ -34,7 +34,7 @@ No paid features, billing upgrades, or Vercel Large Functions opt-ins are enable
 | Constraint | Hobby Limit | DocTor Impact & Mitigation |
 |---|---|---|
 | Python runtime | Python `3.12` (default, Fluid Compute) | Matches `.python-version` (`3.12`). |
-| Standard bundle limit | `500 MB` uncompressed (up to `5 GB` with Large Functions beta) | Raw tree is `382.13 MB`; Vercel auto-optimizes the deployed function to `131.40 MB` without enabling Large Functions. |
+| Standard bundle limit | `500 MB` uncompressed (up to `5 GB` with Large Functions beta) | Phase 0–0.3 raw tree was `382.13 MB` (auto-optimized to `131.40 MB` live). Phase 2 + 5 Linux `cp312` wheel contents estimate is **`406.05 MB` uncompressed** (`121.06 MB` compressed) — *not* the verified Vercel deployed bundle size (remote optimization unverified). |
 | Function memory | `2,048 MB` (`2 GB`) | Peak observed live RSS after 78 requests and 17 workspace rotations was **`376.09 MB`** (~18% of limit). |
 | Execution duration | `300 s` default/max | Cold model download + init took **`1.61–1.63 s`** in `iad1`; warm retrieval requests take **`~20–350 ms`** server time. |
 | Request body size | `4.5 MB` (`4,500,000` bytes) | Full `float32` JSON hits 4.5 MB at ~516 chunks (estimated). `base64_f32` increases capacity to ~1,677 chunks and `base64_f16` to ~2,714 chunks. Warm-cache probes are `181–182 bytes`. |
@@ -79,17 +79,23 @@ Vercel instances are ephemeral and cannot be assumed to preserve memory between 
     "workspace_hash": "..."
   }
   ```
-- **Client recovery (planned in frontend):** Browser IndexedDB holds the authoritative copy of chunks and embeddings and retries transparently with compact `base64_f16` (or `base64_f32`) payloads.
+- **Client recovery (implemented locally in Phases 4 & 5):** Both `frontend/src/services/retrievalService.ts` and `frontend/src/services/chatService.ts` treat browser IndexedDB as the authoritative source of chunks and embeddings, retrying **once** with compact `base64_f16` payloads strictly when HTTP `409` carries `code: "WORKSPACE_CACHE_MISS"`.
 
 ---
 
 ## 6. Dependency Footprint Notes
 
-Local Windows `site-packages` measured **`~398.4 MB`** (excluding `pip`). The largest contributor is `kubernetes` (**`111.03 MB`** uncompressed from a `7.16 MB` compressed pure-Python wheel), declared unconditionally by `chromadb==1.5.9` even though `EphemeralClient()` never imports it (verified via import blocker). It is only referenced in `chromadb/segment/impl/distributed/segment_directory.py` and internal distributed tests.
+Local Windows `site-packages` measured **`455.77 MB`** total in Phase 5 (`444.84 MB` excluding `pip`, up from `~398.4 MB` pre-Phase 2). Top Windows contributors include `kubernetes` (**`111.05 MB`**), `chromadb_rust_bindings` (`60.46 MB`), `onnxruntime` (`52.15 MB`), `numpy` + `numpy.libs` (`51.28 MB`), `google` (`19.22 MB`), `PIL` (`15.41 MB`), `grpc` (`13.10 MB`), and `cryptography` (`10.81 MB`).
+
+**Linux x86_64 (`cp312`) wheel resolution check (measured via `pip download --only-binary=:all:` across `manylinux2014_x86_64` / `2_17` / `2_28` / `2_31`):**
+- All **`104` wheels** (`28` platform-specific binary wheels + `76` pure-Python wheels) resolved cleanly with zero source builds and zero Windows-only incompatibilities (`exit 0`).
+- Total wheel archive size: **`121.06 MB` compressed** / **`406.05 MB` uncompressed** dependency contents estimate (without `.pyc` files or Vercel runtime/bundler overhead; compare to Phase 0–0.3 raw Linux bundle `382.13 MB`). This is **not** a verified Vercel function bundle size.
+- Largest Linux additions: `cryptography-51.0.1` (`14.65 MB` uncomp / `4.66 MB` whl), `lxml-6.2.1` (`10.96 MB` / `4.88 MB`), `google_genai-3.12.0` (`6.98 MB` / `1.51 MB`), `pypdf-7.4.2` (`1.81 MB` / `0.42 MB`), `python_docx-1.2.0` (`1.48 MB` / `0.24 MB`), `google_auth-2.63.7` (`0.97 MB` / `0.27 MB`), `websockets-17.4` (`0.80 MB` / `0.22 MB`), `cffi-2.1.1` (`0.70 MB` / `0.21 MB`), `python_multipart-0.0.37` (`0.12 MB` / `0.03 MB`).
+- **Not yet verified remotely:** Local WSL/Docker are unavailable on this host, so actual Linux `glibc` `.so` import compatibility, Vercel's post-optimization `/fastapi` function size, and live cold-start RSS/latency with Phase 2 + Phase 5 deps remain to be verified during deployment.
 
 By contrast, `pillow` (`15.41 MB` uncompressed on Windows) **is** imported at module load time by `fastembed` (`common/types.py`) and cannot be omitted.
 
-Because Vercel automatically optimizes the raw `382.13 MB` Linux bundle down to `131.40 MB`, no brittle post-install uninstall hack is currently used.
+Because Vercel automatically optimized the Phase 0–0.3 raw `382.13 MB` Linux bundle down to `131.40 MB`, no brittle post-install uninstall hack is currently used. Phase 2 and Phase 5 remote Linux packaging, optimization, and runtime compatibility remain **unverified** until deployed.
 
 ---
 
@@ -101,9 +107,14 @@ When approved for deployment, deploy the frontend as a **separate Vercel project
    - Root Directory: `frontend`
    - Framework preset: Vite (`npm run build`, output directory `dist`)
    - Environment variable: `VITE_API_BASE_URL=https://doctor-rag.vercel.app`
-   - Add `frontend/vercel.json` with an SPA rewrite (`/*` → `/index.html`) so client-side routes such as `/documents`, `/history`, and `/settings` resolve on page reload.
+   - `frontend/vercel.json` is configured with an SPA rewrite (`/((?!assets/|.*\\..*).*)` → `/index.html`) so client-side routes (`/`, `/documents`, `/history`, `/settings`) resolve on page reload without interfering with static assets.
 2. **Backend project (`doctor-rag`):**
    - Set `CORS_ALLOWED_ORIGINS` to include the deployed frontend origin (for example `https://doctor-web.vercel.app`) and redeploy `doctor-rag`.
+   - Set `GEMINI_API_KEY` (required for `POST /api/chat`), and optionally `GEMINI_MODEL` (default `gemini-3.5-flash-lite`) and `GEMINI_TIMEOUT_SECONDS` (default `30`), in Vercel backend environment variables only — **never** expose `GEMINI_API_KEY` to `frontend/`.
+
+### Phase 5 Deployment Readiness Assessment (Analysis Only — Not Deployed)
+- **Backend (`doctor-rag`):** **Ready with caveats** — Zero-config FastAPI entrypoint, `google-genai==3.12.0` compatibility, `104/104` Linux `cp312` binary wheels (`406.05 MB` uncompressed / `121.06 MB` compressed), `/tmp` FastEmbed cache, ephemeral ChromaDB + `409` recovery, backend-only `GEMINI_API_KEY`, sanitized generic HTTP `500` responses, and enforced `RAG_MAX_CONTEXT_CHUNKS` all align with Vercel Hobby (`2 GB` RAM, `300 s` max duration, `4.5 MB` body limit). **Remaining caveats:** actual Linux `glibc` runtime imports, post-optimization remote function size, and live RSS/cold-start latency are unverified remotely; public endpoints still have no rate limiting/auth (free-tier quota exposure risk).
+- **Frontend (`doctor-web`):** **Ready for Phase 7 deployment configuration** — `frontend/vercel.json` SPA rewrite is in place (static assets excluded). Remaining deployment-time env vars (intentionally deferred to Phase 7): `VITE_API_BASE_URL` on Vercel frontend and `CORS_ALLOWED_ORIGINS` on Vercel backend. Verified `0` matches for `AIza`, `GEMINI_API_KEY`, or `GEMINI_MODEL` in `frontend/dist/assets/*`.
 
 ---
 

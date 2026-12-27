@@ -159,9 +159,9 @@ All checks below ran **locally** on Windows (`Python 3.12.10`, FastAPI `TestClie
 | Frontend `npm run typecheck` & `npm run build` | **PASS** | `tsc --noEmit` exited `0`; Vite production build completed in `5.99 s` (`index.js` `223.16 kB`, gzip `70.35 kB`) |
 | Browser upload UI (desktop & mobile) | **PASS** | Verified on `http://127.0.0.1:5173/documents` at `1280×800` and `390×844`: `API: Connected`, PDF upload/process, stats, warning, chunk preview, zero horizontal overflow, clean `Remove`, no console/network errors |
 | Existing Phase 0 endpoints (`/health`, `/embed`, `/retrieve`) | **PASS** | Remained functional; Phase 0.1 benchmark suite exited `0` (`5/5` top-1 across 30/100/300 chunks) |
-| Phase 0.3 lifecycle re-run (`benchmarks.run_lifecycle_tests`) | **PARTIAL*** | All functional assertions passed (`78` requests, `22/22` unchanged WS hits, rollback safety, `16/16` rotations + `reset_and_rebuild`); **script exited `1`** on final artifact write (`PermissionError: [Errno 13]` on `benchmarks/results_phase0_3_local.json`) |
+| Phase 0.3 lifecycle re-run (`benchmarks.run_lifecycle_tests`) | **PARTIAL** *(historical Phase 2 run)* | All functional assertions passed (`78` requests, `22/22` unchanged WS hits, rollback safety, `16/16` rotations + `reset_and_rebuild`); **script exited `1`** on final artifact write (`PermissionError: [Errno 13]` on `benchmarks/results_phase0_3_local.json`). *Later diagnosed as a Windows sandbox restriction on pre-existing files; see Section 9 for the clean unsandboxed `exit 0` execution.* |
 
-*\*Do not treat the Phase 0.3 re-run command itself as a clean exit-0 pass because writing `benchmarks/results_phase0_3_local.json` raised `PermissionError`.*
+*\*Historical Phase 2 note: do not treat that earlier sandboxed Phase 2 re-run command itself as an exit-0 pass because writing `benchmarks/results_phase0_3_local.json` raised `PermissionError`. Later unsandboxed Phase 5 runs (Section 9) exited `0`.*
 
 ### Phase 2 Compact Serialization & Scaling (Real FastEmbed, Local)
 
@@ -181,3 +181,44 @@ All checks below ran **locally** on Windows (`Python 3.12.10`, FastAPI `TestClie
 | `118.2 KB` | `375` | `642,981 bytes` (`0.613 MB`) | `302,236 bytes` (`0.288 MB`) | `6,819.90 ms` | `352.69 MB` |
 
 Both payloads remain well below Vercel's `4.5 MB` uncompressed body limit. At ~`1.71 KB`/chunk (`base64_f16`), documents producing roughly `2,600+` chunks would approach the `4.5 MB` response limit and push CPU embedding latency toward the frontend's `60 s` upload timeout.
+
+---
+
+## 9. Phase 5 Verification & Live Gemini Summary *(Local Only — Not Yet Deployed)*
+
+All Phase 5 checks below ran **locally** on Windows (`Python 3.12.10`, `google-genai==3.12.0`, local `uvicorn` + Vite dev server). Phases 2–5 have **not yet been deployed to Vercel**.
+
+### Automated Tests, Build & Benchmarks
+
+| Check | Result | Details |
+|---|---|---|
+| Backend unit & API tests (`tests/test_chat.py`, `tests/test_ingestion.py`) | **PASS** | `27/27` passed in `2.189 s` (Stage 9 run; historical Stage 8: `2.159 s`; includes `503`/`429`/`504`/`502` error matrix, XML prompt-injection hardening, `RAG_MAX_CONTEXT_CHUNKS`, and generic `500` sanitization tests) |
+| Isolated missing-key subprocess test | **PASS** | Returned `503 GEMINI_NOT_CONFIGURED` with `GEMINI_API_KEY` removed from child env (`.env` untouched) |
+| Frontend unit tests (`vitest run`) | **PASS** | `32/32` passed across `5` files in `813 ms` (Stage 9 run; historical Stage 8: `768 ms`) |
+| Frontend `typecheck` & `build` | **PASS** | `tsc --noEmit` exited `0`; `tsc -b && vite build` built `1621` modules (`index.js` `284.53 kB`, gzip `83.52 kB`) in `2.78 s` (Stage 9 run; historical Stage 8: `2.74 s`) |
+| Phase 0.3 lifecycle re-run (`benchmarks.run_lifecycle_tests`) | **PASS** *(Stage 9, unsandboxed)* | Exited **`0`** and wrote `benchmarks/results_phase0_3_local.json` (`9,630 B`: `78` reqs, `409` miss probe `853.04 ms`, init 300-chunk `ins=145.03 ms` / `srv=158.41 ms`, `22/22` warm hits at `7.07 ms` avg / `9.13 ms` max, rollback safety PASS, `16/16` rotations `52/52` top-1 & `36/36` warm hits, `reset_and_rebuild` at rot `#8` dropping RSS `380.84 → 340.23 MB`, end RSS `383.97 MB`). *(Historical Stage 8 unsandboxed run also exited `0`: `avg_srv=7.55 ms`, end RSS `388.69 MB`. Earlier Phase 2 `PermissionError: [Errno 13]` was caused strictly by the Windows sandbox blocking writes to the pre-existing file.)* |
+| Linux `cp312` wheel check (`pip download --only-binary=:all:`) | **PASS** *(wheels only)* | `104/104` wheels resolved (`28` platform-specific, `76` pure-Python); **`121.06 MB` compressed** / **`406.05 MB` uncompressed** dependency estimate (not verified Vercel bundle size; no live Linux runtime execution yet) |
+
+### Live Gemini API Model Diagnostics & End-to-End Tests
+
+| Run | Model / Config | Result | Latency |
+|---|---|---|---|
+| Controlled diagnostics (`gemini-3.8-flash`, 2 GCP projects, default `medium` & `LOW`) | `gemini-3.8-flash` | Upstream `504` / `503` (incl. standalone SDK `28.88 s`) | `6.66–31.43 s` |
+| Controlled diagnostic (`gemini-3.6-flash`, original project) | `gemini-3.6-flash` | Backend `502` (upstream `503` noted) | `11.68 s` |
+| Standalone SDK diagnostic (`gemini-3.5-flash-lite`, `LOW`, no `temperature`) | `gemini-3.5-flash-lite` | **PASS** (`CONNECTION_OK`) | `1,621.49 ms` |
+| Live Test 1 (single-doc `security.txt` UI E2E) | `gemini-3.5-flash-lite` | **PASS** (AES-256, 256 bits, `[Source 1]`) | `2,043 ms` backend (`3,356 ms` UI) |
+| Live Test 2 (2-doc `security.txt` + `operations.txt`, Q1–Q4) | `gemini-3.5-flash-lite` | **PASS** (Q1–Q3 cited; Q4 grounded refusal) | `1,398–6,510 ms` backend |
+| Live Test 3 (prompt-injection + TXT/PDF/DOCX cross-format, A1–A2, B1–B4) | `gemini-3.5-flash-lite` | **PASS** (injection resisted, `₹` preserved, PDF `Pages 1–2`, B4 cited all 3 formats) | `1,377–10,660 ms` backend |
+| Stage 2 (browser persistence & history, `orion.txt`, 2 conversations) | `gemini-3.5-flash-lite` | **PASS** (A–F verified; reload resets active chat until reopened from `/history`) | `1,412–2,022 ms` backend |
+| Stage 3G recovery (hardened XML `<context>` prompt, hostile `security_hardened_check.txt`) | `gemini-3.5-flash-lite` | **PASS** (`200 OK`, AES-256 / 256 bits, `[Source 1]`, zero log leaks) | `3,115.37 ms` wall |
+
+### Observed Cosine-Distance Overlap (Stage 5 Evidence)
+
+| Category | Measured Cosine Distances (`BAAI/bge-small-en-v1.5`) |
+|---|---|
+| Phase 0.1 enterprise top-1 relevant anchors (30/100/300 chunks) | `0.1337`, `0.1779`, `0.2524`, `0.2644`, `0.2934` |
+| Live Tests 1–3 single-doc top-1 matches | `0.1547`–`0.2226` |
+| Live Tests 2–3 relevant multi-/cross-document matches | `0.2529`, `0.3048`, `0.3174`, `0.3674`, `0.3803`, **`0.4282`** |
+| Live Tests 2–3 unrelated / out-of-scope queries | **`0.4036`**, `0.4118`, `0.4372`–`0.5510` |
+
+Because unrelated Q4 (`0.4036`) scored closer than a genuinely relevant cross-format DOCX chunk in B4 (`0.4282`), no hardcoded cosine-distance threshold was added.

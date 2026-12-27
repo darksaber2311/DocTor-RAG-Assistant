@@ -143,3 +143,32 @@ export interface WorkspaceCacheMissResponse {
   workspace_id?: string | null;
   workspace_hash?: string | null;
 }
+
+export interface CitationRecord {
+  source_number: number;
+  document_id: string | null;
+  filename: string;
+  chunk_id: string;
+  chunk_index: number | null;
+  page_start: number | null;
+  page_end: number | null;
+  pages: number[];
+  distance: number;
+  text: string;
+}
+
+export interface ChatResponse {
+  answer: string;
+  insufficient_context: boolean;
+  model_name: string;
+  embedding_model: string;
+  workspace_id: string | null;
+  workspace_hash: string | null;
+  workspace_cache_hit: boolean;
+  lifecycle_action: string | null;
+  chunk_count: number;
+  embedding_dimension: number;
+  citations: CitationRecord[];
+  timings_ms: Record<string, number>;
+  memory_mb: BackendMemoryUsage;
+}
