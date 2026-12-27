@@ -3,18 +3,20 @@
 import hashlib
 import json
 import time
+import os
 from pathlib import Path
 from typing import Dict, List, Optional
 
 from poc.config import (
     DEFAULT_INGEST_ENCODING,
     EXPECTED_EMBEDDING_DIM,
+    MAX_CHUNKS_PER_DOC,
     MODEL_NAME,
 )
 from poc.embeddings import embed_texts, get_model_status
 from poc.encoding import EmbeddingEncoding, encode_vector
 from poc.ingestion.chunker import chunk_segments, generate_document_id
-from poc.ingestion.exceptions import EmbeddingValidationError
+from poc.ingestion.exceptions import EmbeddingValidationError, ResourceLimitExceededError
 from poc.ingestion.extractors import extract_document
 from poc.metrics import get_memory_usage_mb
 from poc.schemas import IngestResponse, IngestedChunk
@@ -62,6 +64,7 @@ def ingest_document(
     *,
     filename: str,
     content: bytes,
+    content_type: Optional[str] = None,
     embedding_encoding: Optional[EmbeddingEncoding] = None,
     chunk_size: Optional[int] = None,
     chunk_overlap: Optional[int] = None,
@@ -82,7 +85,7 @@ def ingest_document(
 
     # 1. Extract text
     t_extract = time.perf_counter()
-    extracted = extract_document(safe_name, content)
+    extracted = extract_document(safe_name, content, content_type=content_type)
     extract_ms = round((time.perf_counter() - t_extract) * 1000.0, 2)
 
     # 2. Clean & chunk
@@ -97,6 +100,17 @@ def ingest_document(
         chunk_overlap=chunk_overlap,
     )
     chunk_ms = round((time.perf_counter() - t_chunk) * 1000.0, 2)
+
+    raw_max_chunks = os.getenv("MAX_CHUNKS_PER_DOC", "").strip()
+    try:
+        max_chunks = max(1, int(raw_max_chunks)) if raw_max_chunks else MAX_CHUNKS_PER_DOC
+    except ValueError:
+        max_chunks = MAX_CHUNKS_PER_DOC
+    if len(chunks) > max_chunks:
+        raise ResourceLimitExceededError(
+            f"Document produces {len(chunks)} chunks, exceeding the maximum allowed limit of {max_chunks} chunks per document.",
+            code="CHUNKS_LIMIT_EXCEEDED",
+        )
 
     # 3. Embed using the existing cached FastEmbed singleton
     texts = [chunk.text for chunk in chunks]

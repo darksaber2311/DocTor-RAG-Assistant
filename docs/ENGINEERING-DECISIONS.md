@@ -285,3 +285,38 @@ This document records the core architectural decisions behind DocTor, the techni
 - **Rationale:**
   - Prevents accidental exposure of filesystem paths, API keys, authorization headers, environment variables, or stack traces to API clients or logs.
   - Preserves all specific application error mappings (`400`, `409 WORKSPACE_CACHE_MISS`, `413/415/422` ingestion errors, and `503/429/504/502` Gemini errors).
+
+---
+
+## 30. Signed Anonymous Workspace Capability Tokens (No Mandatory Login)
+
+- **Decision:** Issue HMAC-SHA256–signed capability tokens (`poc/auth.py`, `POST /api/workspace/token`, `X-Workspace-Token`) bound to a CSPRNG 128-bit `workspace_id` (`ws_<32-hex>`), persisted inside IndexedDB `workspace` metadata with zero schema bump and transparent single-retry renewal on `401 WORKSPACE_TOKEN_*`. Enforce `WORKSPACE_TOKEN_SECRET` (`>= 32` trimmed characters) with **fail-closed production behaviour**: when `VERCEL=1` (or `true`/`yes`), a missing or `< 32`-char secret raises HTTP `503 WORKSPACE_AUTH_NOT_CONFIGURED` on both token issuance and verification (no ephemeral fallback in production; ephemeral per-process CSPRNG secrets are restricted to local development only). Both signing and verification share `_get_signing_secret()` / `_get_validated_configured_secret()`, and `enforce_workspace_match()` rejects body `workspace_id` mismatches with `403 WORKSPACE_ID_MISMATCH`.
+- **Rationale:**
+  - Supports public anonymous resume/LinkedIn demos without signup or login while preventing visitors from guessing, querying, or overwriting another visitor's backend workspace cache (`401`/`403`).
+  - Failing closed on misconfigured Vercel production environments prevents silent cross-instance token validation failures caused by mismatched per-container ephemeral secrets.
+  - Honest limitation: anonymous token issuance prevents cross-workspace impersonation, **not** a bot minting many brand-new tokens.
+
+---
+
+## 31. Bounded Multi-Workspace LRU ChromaDB Cache
+
+- **Decision:** Replace the single global ChromaDB collection pointer with an `OrderedDict` LRU cache keyed by authenticated `workspace_id` (`CHROMA_MAX_CACHED_WORKSPACES=4`), keeping atomic per-workspace swaps and periodic `client.reset()` every `8` rotations.
+- **Rationale:**
+  - Prevents two concurrent anonymous visitors on the same warm serverless instance from evicting or interfering with each other's cached vectors while keeping memory strictly bounded within Vercel Hobby's `2 GB` limit.
+
+---
+
+## 32. Best-Effort In-Memory Rate Limiting & Concurrency Guards
+
+- **Decision:** Add a bounded thread-safe sliding-window limiter (`poc/rate_limit.py`, max `10,000` tracked keys) enforcing per-IP and per-workspace limits plus concurrency semaphores (`ingest`: 2, `chat`: 3), returning HTTP `429` with `Retry-After`.
+- **Rationale:**
+  - Protects warm instances and Gemini free-tier quota from accidental bursts and tight-loop scripts without adding paid Redis/KV infrastructure.
+  - Honest limitation: counters reset on cold starts and are not shared across concurrent Vercel containers.
+
+---
+
+## 33. Conservative File, API & RAG Resource Bounds
+
+- **Decision:** Enforce MIME/extension cross-checks, DOCX ZIP-bomb bounds (entry count `1000`, total uncompressed `20 MiB`, single entry `10 MiB`, compression ratio `100`), XML `<!DOCTYPE`/`<!ENTITY` rejection, PDF page cap (`200`), extracted text cap (`250,000` chars), chunks-per-doc (`200`), workspace doc/chunk caps (`25` / `1,000`), question length (`1,000`), `embed` batch bounds (`64` × `4,000`), `Content-Length` pre-check (`MAX_JSON_REQUEST_BYTES=4,500,000`), `RAG_MAX_CONTEXT_CHARS` (`12,000` without mid-chunk truncation), `GEMINI_MAX_OUTPUT_TOKENS` (`1,024`), strict `extra="forbid"` request schemas, and HTTP security headers (`X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, `Cache-Control: no-store` on `/api/*`).
+- **Rationale:**
+  - Bounds CPU, RAM, request sizes, and Gemini token usage cleanly on serverless free-tier infrastructure without silently truncating document text or altering valid small/medium document workflows.

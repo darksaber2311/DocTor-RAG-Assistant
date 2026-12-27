@@ -11,9 +11,12 @@ import { API_BASE_URL, IS_API_CONFIGURED } from './config';
 import {
   buildRetrieveProbePayload,
   buildRetrieveSyncPayload,
+  getWorkspaceMetadata,
 } from './storage/workspaceStorage';
+import { getWorkspaceAuthHeaders, isWorkspaceTokenError } from './workspaceAuth';
 
 export const DEFAULT_RETRIEVE_TOP_K = 5;
+export const MAX_QUESTION_LENGTH = 1000;
 export const RETRIEVE_TIMEOUT_MS = 30000;
 const WORKSPACE_CACHE_MISS_CODE = 'WORKSPACE_CACHE_MISS';
 
@@ -95,15 +98,37 @@ async function postRetrieve(
   }
 
   try {
-    const response = await fetch(`${API_BASE_URL}/api/retrieve`, {
-      method: 'POST',
-      headers: {
-        Accept: 'application/json',
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify(payload),
-      signal: controller.signal,
-    });
+    const authHeaders = await getWorkspaceAuthHeaders();
+    const doPost = (headers: Record<string, string>) =>
+      fetch(`${API_BASE_URL}/api/retrieve`, {
+        method: 'POST',
+        headers: {
+          Accept: 'application/json',
+          'Content-Type': 'application/json',
+          ...headers,
+        },
+        body: JSON.stringify(payload),
+        signal: controller.signal,
+      });
+
+    let response = await doPost(authHeaders);
+
+    if (response.status === 401) {
+      const ct = response.headers.get('content-type') ?? '';
+      const errBody = ct.includes('application/json')
+        ? await response.json().catch(() => null)
+        : null;
+      if (isWorkspaceTokenError(response.status, errBody)) {
+        const renewed = await getWorkspaceAuthHeaders({ forceRenew: true });
+        if (Object.keys(renewed).length > 0) {
+          const refreshedMeta = await getWorkspaceMetadata();
+          if (refreshedMeta?.workspaceId) {
+            payload.workspace_id = refreshedMeta.workspaceId;
+          }
+          response = await doPost(renewed);
+        }
+      }
+    }
 
     const contentType = response.headers.get('content-type') ?? '';
     const isJson = contentType.includes('application/json');
@@ -121,6 +146,14 @@ async function postRetrieve(
       // Only treat HTTP 409 with explicit code "WORKSPACE_CACHE_MISS" as a cache miss.
       if (response.status === 409 && isWorkspaceCacheMissPayload(errPayload)) {
         return { ok: false, cacheMiss: true };
+      }
+
+      if (response.status === 429) {
+        const retryAfter = response.headers.get('retry-after');
+        const msg = retryAfter
+          ? `Rate limit reached for retrieval. Please retry in ${retryAfter} seconds.`
+          : extractSafeErrorMessage(errPayload, response.status);
+        throw new ApiClientError('http', msg, 429);
       }
 
       const safeMessage =
@@ -215,6 +248,9 @@ export async function retrieveRelevantChunks(
   const query = rawQuery.trim();
   if (!query) {
     throw new Error('Please enter a search question.');
+  }
+  if (query.length > MAX_QUESTION_LENGTH) {
+    throw new Error(`Question exceeds maximum length of ${MAX_QUESTION_LENGTH} characters.`);
   }
 
   const topK = options.topK ?? DEFAULT_RETRIEVE_TOP_K;

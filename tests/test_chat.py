@@ -16,7 +16,9 @@ from fastapi.testclient import TestClient
 
 import main
 from poc import vector_store
+from poc.auth import issue_workspace_token
 from poc.encoding import encode_vector
+from poc.rate_limit import reset_rate_limiters
 from poc.rag import (
     INSUFFICIENT_CONTEXT_ANSWER,
     SYSTEM_INSTRUCTION,
@@ -36,7 +38,13 @@ from poc.schemas import RetrievedChunk
 
 
 def _reset_vector_store() -> None:
+    if vector_store._chroma_client is not None:
+        try:
+            vector_store._chroma_client.reset()
+        except Exception:
+            pass
     vector_store._chroma_client = None
+    vector_store._workspace_cache.clear()
     vector_store._chroma_collection = None
     vector_store._active_collection_name = None
     vector_store._cached_workspace_key = None
@@ -330,7 +338,11 @@ class GeminiRagUnitTests(unittest.TestCase):
 class ChatApiIntegrationTests(unittest.TestCase):
     def setUp(self) -> None:
         _reset_vector_store()
+        reset_rate_limiters()
         self.client = TestClient(main.app)
+        token, verified = issue_workspace_token()
+        self.client.headers["X-Workspace-Token"] = token
+        self.workspace_id = verified.workspace_id
         self.chunks = [
             _make_b64_chunk(
                 "doc_sec_chunk_0000_1111aaaa",
@@ -363,7 +375,7 @@ class ChatApiIntegrationTests(unittest.TestCase):
 
             # 1. Cold cache probe -> 409 WORKSPACE_CACHE_MISS
             r_miss = self.client.post("/api/chat", json={
-                "workspace_id": "ws_chat_test",
+                "workspace_id": self.workspace_id,
                 "workspace_hash": "hash_v1",
                 "embedding_encoding": "base64_f16",
                 "question": "How are customer documents encrypted?",
@@ -374,7 +386,7 @@ class ChatApiIntegrationTests(unittest.TestCase):
 
             # 2. Full sync recovery -> 200 with answer and validated citations
             r_sync = self.client.post("/api/chat", json={
-                "workspace_id": "ws_chat_test",
+                "workspace_id": self.workspace_id,
                 "workspace_hash": "hash_v1",
                 "embedding_encoding": "base64_f16",
                 "chunks": self.chunks,
@@ -394,7 +406,7 @@ class ChatApiIntegrationTests(unittest.TestCase):
 
             # 3. Warm cache hit -> probe only (no chunks) succeeds without resync
             r_warm = self.client.post("/api/chat", json={
-                "workspace_id": "ws_chat_test",
+                "workspace_id": self.workspace_id,
                 "workspace_hash": "hash_v1",
                 "embedding_encoding": "base64_f16",
                 "question": "How are customer documents encrypted?",
@@ -407,7 +419,7 @@ class ChatApiIntegrationTests(unittest.TestCase):
         with patch.dict(os.environ, {"GEMINI_API_KEY": ""}, clear=False), \
              patch("main.embed_question", side_effect=_fake_query_embed):
             r = self.client.post("/api/chat", json={
-                "workspace_id": "ws_nokey",
+                "workspace_id": self.workspace_id,
                 "workspace_hash": "hash_nokey",
                 "embedding_encoding": "base64_f16",
                 "chunks": self.chunks,
@@ -463,7 +475,7 @@ class ChatApiIntegrationTests(unittest.TestCase):
                      patch("main.embed_question", side_effect=_fake_query_embed), \
                      patch("poc.rag._create_genai_client", return_value=mock_c):
                     r = self.client.post("/api/chat", json={
-                        "workspace_id": "ws_err_matrix",
+                        "workspace_id": self.workspace_id,
                         "workspace_hash": "hash_err_matrix",
                         "embedding_encoding": "base64_f16",
                         "chunks": self.chunks,
@@ -483,7 +495,7 @@ class ChatApiIntegrationTests(unittest.TestCase):
     def test_existing_retrieve_endpoint_remains_functional(self) -> None:
         with patch("main.embed_question", side_effect=_fake_query_embed):
             r = self.client.post("/api/retrieve", json={
-                "workspace_id": "ws_ret_ok",
+                "workspace_id": self.workspace_id,
                 "workspace_hash": "hash_ret_ok",
                 "embedding_encoding": "base64_f16",
                 "chunks": self.chunks,
@@ -507,7 +519,7 @@ class ChatApiIntegrationTests(unittest.TestCase):
                 "/api/retrieve",
                 "main.embed_question",
                 lambda: self.client.post("/api/retrieve", json={
-                    "workspace_id": "ws_500",
+                    "workspace_id": self.workspace_id,
                     "workspace_hash": "h500",
                     "embedding_encoding": "base64_f16",
                     "chunks": self.chunks,
@@ -519,7 +531,7 @@ class ChatApiIntegrationTests(unittest.TestCase):
                 "/api/chat",
                 "main.generate_rag_answer",
                 lambda: self.client.post("/api/chat", json={
-                    "workspace_id": "ws_500_chat",
+                    "workspace_id": self.workspace_id,
                     "workspace_hash": "h500_chat",
                     "embedding_encoding": "base64_f16",
                     "chunks": self.chunks,

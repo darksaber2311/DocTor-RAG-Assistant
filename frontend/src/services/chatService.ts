@@ -11,9 +11,12 @@ import { API_BASE_URL, IS_API_CONFIGURED } from './config';
 import {
   buildRetrieveProbePayload,
   buildRetrieveSyncPayload,
+  getWorkspaceMetadata,
 } from './storage/workspaceStorage';
+import { getWorkspaceAuthHeaders, isWorkspaceTokenError } from './workspaceAuth';
 
 export const DEFAULT_CHAT_TOP_K = 5;
+export const MAX_QUESTION_LENGTH = 1000;
 export const CHAT_TIMEOUT_MS = 60000;
 const WORKSPACE_CACHE_MISS_CODE = 'WORKSPACE_CACHE_MISS';
 
@@ -61,6 +64,17 @@ function extractSafeChatError(payload: unknown, status: number): string {
     return 'Gemini API is not configured on the backend server.';
   }
   if (status === 429) {
+    if (payload && typeof payload === 'object') {
+      const code = (payload as { code?: unknown }).code;
+      const detail = (payload as { detail?: unknown }).detail;
+      if (
+        (code === 'RATE_LIMIT_EXCEEDED' || code === 'CONCURRENCY_LIMIT_EXCEEDED') &&
+        typeof detail === 'string' &&
+        detail.trim()
+      ) {
+        return detail;
+      }
+    }
     return 'Gemini rate limit or quota reached. Please wait a moment and try again.';
   }
   if (status === 504) {
@@ -113,15 +127,37 @@ async function postChat(
   }
 
   try {
-    const response = await fetch(`${API_BASE_URL}/api/chat`, {
-      method: 'POST',
-      headers: {
-        Accept: 'application/json',
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify(payload),
-      signal: controller.signal,
-    });
+    const authHeaders = await getWorkspaceAuthHeaders();
+    const doPost = (headers: Record<string, string>) =>
+      fetch(`${API_BASE_URL}/api/chat`, {
+        method: 'POST',
+        headers: {
+          Accept: 'application/json',
+          'Content-Type': 'application/json',
+          ...headers,
+        },
+        body: JSON.stringify(payload),
+        signal: controller.signal,
+      });
+
+    let response = await doPost(authHeaders);
+
+    if (response.status === 401) {
+      const ct = response.headers.get('content-type') ?? '';
+      const errBody = ct.includes('application/json')
+        ? await response.json().catch(() => null)
+        : null;
+      if (isWorkspaceTokenError(response.status, errBody)) {
+        const renewed = await getWorkspaceAuthHeaders({ forceRenew: true });
+        if (Object.keys(renewed).length > 0) {
+          const refreshedMeta = await getWorkspaceMetadata();
+          if (refreshedMeta?.workspaceId) {
+            payload.workspace_id = refreshedMeta.workspaceId;
+          }
+          response = await doPost(renewed);
+        }
+      }
+    }
 
     const contentType = response.headers.get('content-type') ?? '';
     const isJson = contentType.includes('application/json');
@@ -224,6 +260,9 @@ export async function askWorkspaceQuestion(
   const question = rawQuestion.trim();
   if (!question) {
     throw new Error('Please enter a question.');
+  }
+  if (question.length > MAX_QUESTION_LENGTH) {
+    throw new Error(`Question exceeds maximum length of ${MAX_QUESTION_LENGTH} characters.`);
   }
 
   const topK = options.topK ?? DEFAULT_CHAT_TOP_K;

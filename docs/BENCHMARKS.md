@@ -222,3 +222,17 @@ All Phase 5 checks below ran **locally** on Windows (`Python 3.12.10`, `google-g
 | Live Tests 2–3 unrelated / out-of-scope queries | **`0.4036`**, `0.4118`, `0.4372`–`0.5510` |
 
 Because unrelated Q4 (`0.4036`) scored closer than a genuinely relevant cross-format DOCX chunk in B4 (`0.4282`), no hardcoded cosine-distance threshold was added.
+
+---
+
+## 10. Phase 6 Security, Isolation & Lifecycle Regression Summary *(Local Only — Not Yet Deployed)*
+
+| Check | Result | Details |
+|---|---|---|
+| Backend unit, security & API tests (`tests/test_chat.py`, `tests/test_ingestion.py`, `tests/test_phase6_security.py`) | **PASS** | `39/39` passed in `2.985 s` (includes fail-closed `VERCEL=1` `>= 32`-char secret `503 WORKSPACE_AUTH_NOT_CONFIGURED`, cross-instance subprocess secret match/mismatch, `401`/`403` spoofing, LRU eviction, concurrent queries, resource limits, MIME/XXE/ZIP-bomb checks, rate limiting `429` + `Retry-After`, security headers, `extra="forbid"`) |
+| Frontend unit tests (`vitest run`) | **PASS** | `33/33` passed across `5` files in `643 ms` (includes token renewal on `401`, `429` retry message, and `MAX_QUESTION_LENGTH`) |
+| Frontend `typecheck` & `build` | **PASS** | `tsc --noEmit` exit `0`; `tsc -b && vite build` built `1622` modules (`index.js` `288.30 kB`, gzip `84.75 kB`) in `2.71 s` |
+| Phase 0.3 lifecycle benchmark (`benchmarks.run_lifecycle_tests`, unsandboxed) | **PASS** | Exited **`0`**, saved `benchmarks/results_phase0_3_local.json` (`2026-12-27T22:33:42+0530`: `78` reqs, `409` miss probe `709.24 ms`, init 300-chunk `ins=122.5 ms` / `srv=134.5 ms`, `22/22` warm hits at `6.44 ms` avg / `7.79 ms` max, rollback safety PASS, `16/16` rotations + `reset_and_rebuild` at rot `#8` `381.54 → 340.81 MB`, `cached_workspace_count=1`, `max_cached_workspaces=4`, peak RSS `390.21 MB`, end RSS `389.59 MB`) |
+| Local Phase 6 live browser E2E (`http://127.0.0.1:5173`) | **PARTIAL** | Anonymous token mint (`200 OK`), `audit_doc.txt` ingest (`200 OK`), expected `409 WORKSPACE_CACHE_MISS` → `200 OK` full-sync recovery (`14 ms`), warm-cache `gemini-3.5-flash-lite` chat (`2381 ms`) with verbatim `Source 1` citation, reload persistence, and cleanup all **PASS**. Forced IndexedDB token expiry renewal and a second separate browser profile could not be executed in the single-profile browser sandbox (covered by unit/security tests). |
+
+*(Historical note: prior pre-fail-safe Phase 6 run recorded `37/37` backend tests, `761 ms` frontend tests, `3.19 s` build, and `avg_srv=7.31 ms` / `378.04 MB` end RSS on the lifecycle benchmark.)*

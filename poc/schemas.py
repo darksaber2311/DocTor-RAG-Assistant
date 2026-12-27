@@ -1,10 +1,20 @@
 """Pydantic request and response schemas for the Phase 0.1 POC."""
 
+import os
 from typing import Any, Dict, List, Optional
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from poc.config import MAX_EMBED_BATCH_TEXTS, MAX_EMBED_TEXT_CHARS, MAX_QUESTION_LENGTH
 from poc.encoding import EmbeddingEncoding
+
+
+def _env_int_limit(name: str, default: int) -> int:
+    raw = os.getenv(name, "").strip()
+    try:
+        return max(1, int(raw)) if raw else default
+    except ValueError:
+        return default
 
 
 class ChunkRecord(BaseModel):
@@ -14,7 +24,9 @@ class ChunkRecord(BaseModel):
     encoding (`embedding_b64`, controlled by request-level `embedding_encoding`).
     """
 
-    id: str = Field(..., min_length=1, description="Unique identifier for the chunk.")
+    model_config = ConfigDict(extra="forbid")
+
+    id: str = Field(..., min_length=1, max_length=256, description="Unique identifier for the chunk.")
     text: str = Field(..., min_length=1, description="Raw chunk text.")
     embedding: Optional[List[float]] = Field(
         default=None, description="Precomputed float vector (json_float encoding)."
@@ -41,10 +53,36 @@ class ChunkRecord(BaseModel):
 class EmbedRequest(BaseModel):
     """Request payload for Test B: embed chunks and/or a question."""
 
+    model_config = ConfigDict(extra="forbid")
+
     texts: List[str] = Field(default_factory=list, description="Texts to embed.")
     question: Optional[str] = Field(
         default=None, description="Optional question text to embed."
     )
+
+    @field_validator("texts")
+    @classmethod
+    def validate_texts_limits(cls, texts: List[str]) -> List[str]:
+        max_batch = _env_int_limit("MAX_EMBED_BATCH_TEXTS", MAX_EMBED_BATCH_TEXTS)
+        max_chars = _env_int_limit("MAX_EMBED_TEXT_CHARS", MAX_EMBED_TEXT_CHARS)
+        if len(texts) > max_batch:
+            raise ValueError(f"Too many texts in embedding request (max {max_batch}).")
+        for idx, item in enumerate(texts):
+            if len(item) > max_chars:
+                raise ValueError(
+                    f"Text item at index {idx} exceeds maximum length of {max_chars} characters."
+                )
+        return texts
+
+    @field_validator("question")
+    @classmethod
+    def validate_question_len(cls, value: Optional[str]) -> Optional[str]:
+        if value is None:
+            return None
+        max_q = _env_int_limit("MAX_QUESTION_LENGTH", MAX_QUESTION_LENGTH)
+        if len(value) > max_q:
+            raise ValueError(f"Question exceeds maximum length of {max_q} characters.")
+        return value
 
 
 class EmbedResponse(BaseModel):
@@ -61,6 +99,16 @@ class EmbedResponse(BaseModel):
     memory_mb: Dict[str, Optional[float]]
 
 
+class WorkspaceTokenResponse(BaseModel):
+    """Signed anonymous workspace capability token issued by POST /api/workspace/token."""
+
+    workspace_id: str
+    workspace_token: str
+    issued_at: int
+    expires_at: int
+    ephemeral_secret: bool = False
+
+
 class RetrieveRequest(BaseModel):
     """Request payload for Test D / Phase 0.1 retrieval.
 
@@ -71,6 +119,8 @@ class RetrieveRequest(BaseModel):
       the API responds with HTTP 409 (`WORKSPACE_CACHE_MISS`) so the client retries
       with `chunks` from IndexedDB.
     """
+
+    model_config = ConfigDict(extra="forbid")
 
     collection_name: str = Field(
         default="poc_ephemeral_collection",
@@ -102,6 +152,14 @@ class RetrieveRequest(BaseModel):
         ..., min_length=1, description="Incoming user question to embed and query."
     )
     top_k: int = Field(default=5, ge=1, le=20, description="Number of results to return.")
+
+    @field_validator("question")
+    @classmethod
+    def validate_question_length(cls, value: str) -> str:
+        max_q = _env_int_limit("MAX_QUESTION_LENGTH", MAX_QUESTION_LENGTH)
+        if len(value) > max_q:
+            raise ValueError(f"Question exceeds maximum length of {max_q} characters.")
+        return value
 
     @model_validator(mode="after")
     def validate_mode(self) -> "RetrieveRequest":
@@ -143,6 +201,16 @@ class RetrieveResponse(BaseModel):
     results: List[RetrievedChunk]
     timings_ms: Dict[str, float]
     memory_mb: Dict[str, Optional[float]]
+
+
+class WorkspaceTokenResponse(BaseModel):
+    """Signed anonymous workspace capability token issued by POST /api/workspace/token."""
+
+    workspace_id: str
+    workspace_token: str
+    issued_at: int
+    expires_at: int
+    ephemeral_secret: bool = False
 
 
 # Reuse ChunkRecord so ingested chunks match /api/retrieve and future IndexedDB storage verbatim.
@@ -190,6 +258,16 @@ class IngestResponse(BaseModel):
     memory_mb: Dict[str, Optional[float]]
 
 
+class WorkspaceTokenResponse(BaseModel):
+    """Signed anonymous workspace capability token issued by POST /api/workspace/token."""
+
+    workspace_id: str
+    workspace_token: str
+    issued_at: int
+    expires_at: int
+    ephemeral_secret: bool = False
+
+
 class ChatRequest(RetrieveRequest):
     """Request payload for Phase 5 RAG answer generation (same sync/probe contract as /api/retrieve)."""
 
@@ -225,3 +303,13 @@ class ChatResponse(BaseModel):
     citations: List[CitationRecord]
     timings_ms: Dict[str, float]
     memory_mb: Dict[str, Optional[float]]
+
+
+class WorkspaceTokenResponse(BaseModel):
+    """Signed anonymous workspace capability token issued by POST /api/workspace/token."""
+
+    workspace_id: str
+    workspace_token: str
+    issued_at: int
+    expires_at: int
+    ephemeral_secret: bool = False

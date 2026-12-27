@@ -27,6 +27,10 @@ import { computeWorkspaceHash, toRetrieveChunkRecord } from './workspaceHash';
 const DEFAULT_ENCODING: EmbeddingEncoding = 'base64_f16';
 const DEFAULT_TOP_K = 5;
 
+export const MAX_DOCUMENTS_PER_WORKSPACE = 25;
+export const MAX_WORKSPACE_TOTAL_CHUNKS = 1000;
+export const MAX_WORKSPACE_TOTAL_BYTES = 20 * 1024 * 1024; // 20 MiB local safety cap
+
 /**
  * Simple in-module mutex so sequential mutations compute workspace counts and
  * SHA-256 hashes from a consistent snapshot before opening their write tx.
@@ -301,6 +305,42 @@ export async function getWorkspaceMetadata(): Promise<WorkspaceMetadata | null> 
   return record ?? null;
 }
 
+/**
+ * Persist a server-issued anonymous workspace ID and signed capability token
+ * while keeping all existing documents, chunks, and workspaceHash intact.
+ */
+export async function saveWorkspaceSession(
+  workspaceId: string,
+  workspaceToken: string,
+  workspaceTokenExpiresAt: number,
+): Promise<WorkspaceMetadata> {
+  return runExclusive(async () => {
+    const db = await openWorkspaceDb();
+    const { metadata: existingMeta, documents } = await readAllDocumentsAndChunks(db);
+    const nowIso = new Date().toISOString();
+    const base = existingMeta ?? createInitialWorkspaceMetadata(nowIso);
+    const updated: WorkspaceMetadata = {
+      ...base,
+      workspaceId,
+      workspaceToken,
+      workspaceTokenExpiresAt,
+      updatedAt: nowIso,
+    };
+
+    const tx = db.transaction([STORE_NAMES.workspace, STORE_NAMES.documents], 'readwrite');
+    tx.objectStore(STORE_NAMES.workspace).put(updated);
+    // Keep stored document records' workspaceId aligned with the renewed capability token.
+    const docStore = tx.objectStore(STORE_NAMES.documents);
+    for (const doc of documents) {
+      if (doc.workspaceId !== workspaceId) {
+        docStore.put({ ...doc, workspaceId });
+      }
+    }
+    await transactionDone(tx);
+    return updated;
+  });
+}
+
 /** List all saved documents ordered newest first. */
 export async function listDocuments(): Promise<StoredDocument[]> {
   const db = await openWorkspaceDb();
@@ -416,6 +456,26 @@ export async function saveIngestedDocument(
       ...existingChunks.filter((chunk) => chunk.documentId !== documentId),
       ...storedChunks,
     ]);
+    const nextTotalBytes = nextDocs.reduce((sum, d) => sum + d.fileSizeBytes, 0);
+
+    if (nextDocs.length > MAX_DOCUMENTS_PER_WORKSPACE) {
+      throw new StorageError(
+        'quota',
+        `Workspace limit reached (max ${MAX_DOCUMENTS_PER_WORKSPACE} documents). Delete a document before uploading another.`,
+      );
+    }
+    if (nextChunks.length > MAX_WORKSPACE_TOTAL_CHUNKS) {
+      throw new StorageError(
+        'quota',
+        `Workspace limit reached (max ${MAX_WORKSPACE_TOTAL_CHUNKS} indexed chunks). Delete unused documents and try again.`,
+      );
+    }
+    if (nextTotalBytes > MAX_WORKSPACE_TOTAL_BYTES) {
+      throw new StorageError(
+        'quota',
+        'Workspace storage limit reached (max 20 MB total documents). Delete unused documents and try again.',
+      );
+    }
 
     // Compute SHA-256 outside the IndexedDB transaction so IDB cannot auto-commit on await.
     const nextWorkspaceHash = await computeWorkspaceHash(

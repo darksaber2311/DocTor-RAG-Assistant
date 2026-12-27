@@ -8,6 +8,7 @@ import {
   deleteDocument,
   initializeWorkspace,
   saveIngestedDocument,
+  saveWorkspaceSession,
 } from '../storage/workspaceStorage';
 import { retrieveRelevantChunks } from '../retrievalService';
 
@@ -129,6 +130,7 @@ describe('Phase 4 retrievalService', () => {
     await resetDbConnection();
     globalThis.indexedDB = new IDBFactory();
     await initializeWorkspace();
+    await saveWorkspaceSession('ws_ret_test', 'tok_ret_valid.sig', Math.floor(Date.now() / 1000) + 3600);
   });
 
   afterEach(async () => {

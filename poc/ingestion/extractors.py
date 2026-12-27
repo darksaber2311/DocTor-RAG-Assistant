@@ -1,15 +1,26 @@
 """Format-specific text extractors for PDF, DOCX, and TXT uploads."""
 
 import io
+import os
+import re
 import zipfile
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import List, Optional
 
+from poc.config import (
+    MAX_DOCX_ARCHIVE_ENTRIES,
+    MAX_DOCX_COMPRESSION_RATIO,
+    MAX_DOCX_SINGLE_ENTRY_BYTES,
+    MAX_DOCX_UNCOMPRESSED_BYTES,
+    MAX_EXTRACTED_CHARS_PER_DOC,
+    MAX_PDF_PAGES,
+)
 from poc.ingestion.exceptions import (
     CorruptedDocumentError,
     EmptyContentError,
     EmptyFileError,
+    ResourceLimitExceededError,
     ScannedPdfError,
     UnsupportedFileTypeError,
 )
@@ -19,6 +30,40 @@ SUPPORTED_EXTENSIONS = {
     ".docx": "docx",
     ".txt": "txt",
 }
+
+_ALLOWED_MIME_TYPES = {
+    "pdf": {"application/pdf", "application/x-pdf", "application/octet-stream", ""},
+    "docx": {
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        "application/zip",
+        "application/x-zip-compressed",
+        "application/octet-stream",
+        "",
+    },
+    "txt": {"text/plain", "text/markdown", "text/csv", "application/octet-stream", ""},
+}
+
+_XXE_PATTERN = re.compile(rb"<!\s*(DOCTYPE|ENTITY)\b", re.IGNORECASE)
+
+
+def _env_int_bound(name: str, default: int) -> int:
+    raw = os.getenv(name, "").strip()
+    try:
+        return max(1, int(raw)) if raw else default
+    except ValueError:
+        return default
+
+
+def validate_content_type(file_type: str, content_type: Optional[str]) -> None:
+    """Reject blatantly mismatched MIME types while allowing generic octet-stream."""
+    if not content_type:
+        return
+    normalized = content_type.split(";", 1)[0].strip().lower()
+    allowed = _ALLOWED_MIME_TYPES.get(file_type, {""})
+    if normalized not in allowed:
+        raise UnsupportedFileTypeError(
+            f"Uploaded MIME type '{normalized}' does not match expected '.{file_type}' document type."
+        )
 
 _BINARY_SIGNATURES = (
     b"%PDF-",
@@ -133,6 +178,12 @@ def extract_pdf(content: bytes) -> ExtractedDocument:
 
     if total_pages == 0:
         raise EmptyContentError("PDF document contains no pages.")
+    max_pages = _env_int_bound("MAX_PDF_PAGES", MAX_PDF_PAGES)
+    if total_pages > max_pages:
+        raise ResourceLimitExceededError(
+            f"PDF exceeds the maximum allowed page count of {max_pages} pages (got {total_pages}).",
+            code="PDF_PAGE_LIMIT_EXCEEDED",
+        )
 
     segments: List[ExtractedSegment] = []
     empty_pages: List[int] = []
@@ -187,11 +238,52 @@ def extract_docx(content: bytes) -> ExtractedDocument:
 
     try:
         with zipfile.ZipFile(io.BytesIO(content)) as archive:
-            names = set(archive.namelist())
+            infos = archive.infolist()
+            max_entries = _env_int_bound("MAX_DOCX_ARCHIVE_ENTRIES", MAX_DOCX_ARCHIVE_ENTRIES)
+            if len(infos) > max_entries:
+                raise ResourceLimitExceededError(
+                    f"DOCX archive exceeds maximum allowed entry count ({max_entries}).",
+                    code="DOCX_ARCHIVE_LIMIT_EXCEEDED",
+                )
+
+            max_total = _env_int_bound("MAX_DOCX_UNCOMPRESSED_BYTES", MAX_DOCX_UNCOMPRESSED_BYTES)
+            max_single = _env_int_bound("MAX_DOCX_SINGLE_ENTRY_BYTES", MAX_DOCX_SINGLE_ENTRY_BYTES)
+            max_ratio = _env_int_bound("MAX_DOCX_COMPRESSION_RATIO", MAX_DOCX_COMPRESSION_RATIO)
+            total_uncompressed = 0
+            names = set()
+
+            for info in infos:
+                names.add(info.filename)
+                if info.file_size > max_single:
+                    raise ResourceLimitExceededError(
+                        "DOCX archive contains an entry exceeding the maximum allowed uncompressed size.",
+                        code="DOCX_DECOMPRESSION_LIMIT_EXCEEDED",
+                    )
+                total_uncompressed += info.file_size
+                if total_uncompressed > max_total:
+                    raise ResourceLimitExceededError(
+                        "DOCX archive exceeds the maximum allowed total uncompressed size.",
+                        code="DOCX_DECOMPRESSION_LIMIT_EXCEEDED",
+                    )
+                if info.compress_size > 0 and (info.file_size / info.compress_size) > max_ratio:
+                    raise ResourceLimitExceededError(
+                        "DOCX archive compression ratio exceeds safe limits.",
+                        code="DOCX_DECOMPRESSION_LIMIT_EXCEEDED",
+                    )
+
             if "word/document.xml" not in names:
                 raise CorruptedDocumentError(
                     "Invalid DOCX file: missing required 'word/document.xml' content."
                 )
+
+            # Guard against XML entity expansion / XXE declarations before parsing.
+            for info in infos:
+                if info.filename.lower().endswith(".xml"):
+                    raw_xml = archive.read(info.filename)
+                    if _XXE_PATTERN.search(raw_xml[:16384]):
+                        raise CorruptedDocumentError(
+                            "DOCX XML contains disallowed DOCTYPE or ENTITY declarations."
+                        )
     except zipfile.BadZipFile as exc:
         raise CorruptedDocumentError("Corrupted DOCX archive could not be opened.") from exc
 
@@ -294,14 +386,30 @@ def extract_txt(content: bytes) -> ExtractedDocument:
     )
 
 
-def extract_document(filename: str, content: bytes) -> ExtractedDocument:
-    """Validate file type/emptiness and dispatch to the format-specific extractor."""
+def extract_document(
+    filename: str,
+    content: bytes,
+    *,
+    content_type: Optional[str] = None,
+) -> ExtractedDocument:
+    """Validate file type/MIME/emptiness/size bounds and dispatch to the extractor."""
     file_type = detect_file_type(filename)
+    validate_content_type(file_type, content_type)
     if not content:
         raise EmptyFileError("Uploaded file is empty.")
 
     if file_type == "pdf":
-        return extract_pdf(content)
-    if file_type == "docx":
-        return extract_docx(content)
-    return extract_txt(content)
+        extracted = extract_pdf(content)
+    elif file_type == "docx":
+        extracted = extract_docx(content)
+    else:
+        extracted = extract_txt(content)
+
+    max_chars = _env_int_bound("MAX_EXTRACTED_CHARS_PER_DOC", MAX_EXTRACTED_CHARS_PER_DOC)
+    if extracted.raw_char_count > max_chars:
+        raise ResourceLimitExceededError(
+            f"Extracted document text exceeds the maximum allowed limit of {max_chars:,} characters "
+            f"(got {extracted.raw_char_count:,}).",
+            code="EXTRACTED_TEXT_LIMIT_EXCEEDED",
+        )
+    return extracted

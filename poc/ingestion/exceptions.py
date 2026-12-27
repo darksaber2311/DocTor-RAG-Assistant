@@ -49,3 +49,8 @@ class InvalidChunkConfigError(IngestionError):
 class EmbeddingValidationError(IngestionError):
     def __init__(self, message: str) -> None:
         super().__init__(message, status_code=500, code="EMBEDDING_VALIDATION_ERROR")
+
+
+class ResourceLimitExceededError(IngestionError):
+    def __init__(self, message: str, *, code: str = "RESOURCE_LIMIT_EXCEEDED") -> None:
+        super().__init__(message, status_code=413, code=code)

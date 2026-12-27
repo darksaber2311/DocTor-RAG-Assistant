@@ -1,5 +1,6 @@
 import { ApiClientError, type EmbeddingEncoding, type IngestResponse } from '../types/api';
 import { API_BASE_URL, IS_API_CONFIGURED } from './config';
+import { getWorkspaceAuthHeaders, isWorkspaceTokenError } from './workspaceAuth';
 
 export const ALLOWED_EXTENSIONS = ['.pdf', '.docx', '.txt'] as const;
 export const MAX_UPLOAD_SIZE_BYTES = 4 * 1024 * 1024; // 4 MiB (safe under Vercel 4.5 MB limit)
@@ -57,14 +58,32 @@ export async function ingestDocumentFile(
   }
 
   try {
-    const response = await fetch(`${API_BASE_URL}/api/ingest`, {
-      method: 'POST',
-      headers: {
-        Accept: 'application/json',
-      },
-      body: formData,
-      signal: controller.signal,
-    });
+    const authHeaders = await getWorkspaceAuthHeaders();
+    const doPost = (headers: Record<string, string>) =>
+      fetch(`${API_BASE_URL}/api/ingest`, {
+        method: 'POST',
+        headers: {
+          Accept: 'application/json',
+          ...headers,
+        },
+        body: formData,
+        signal: controller.signal,
+      });
+
+    let response = await doPost(authHeaders);
+
+    if (response.status === 401) {
+      const ct = response.headers.get('content-type') ?? '';
+      const errBody = ct.includes('application/json')
+        ? await response.json().catch(() => null)
+        : null;
+      if (isWorkspaceTokenError(response.status, errBody)) {
+        const renewed = await getWorkspaceAuthHeaders({ forceRenew: true });
+        if (Object.keys(renewed).length > 0) {
+          response = await doPost(renewed);
+        }
+      }
+    }
 
     const contentType = response.headers.get('content-type') ?? '';
     const isJson = contentType.includes('application/json');
@@ -80,6 +99,12 @@ export async function ingestDocumentFile(
         } catch {
           // Keep generic safe message.
         }
+      }
+      if (response.status === 429 && !safeMessage.toLowerCase().includes('retry')) {
+        const retryAfter = response.headers.get('retry-after');
+        safeMessage = retryAfter
+          ? `Too many uploads right now. Please retry in ${retryAfter} seconds.`
+          : 'Too many uploads right now. Please wait a moment and retry.';
       }
       throw new ApiClientError('http', safeMessage, response.status);
     }

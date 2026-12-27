@@ -9,7 +9,7 @@ This document covers DocTor's actual backend deployment on Vercel's free Hobby p
 | Component | Status | Platform | URL / Identifier |
 |---|---|---|---|
 | **Backend API — Phase 0–0.3** (`main.py`, `poc/`) | Deployed & validated | Vercel Hobby (`iad1`, Python `3.12.16`) | `https://doctor-rag.vercel.app` (project `doctor-rag`, ID `prj_3G6T3nuxc0K4J9hnIjBC30rhS9ln`) |
-| **Backend API — Phases 2 & 5** (`POST /api/ingest`, `POST /api/chat`, `poc/ingestion/`, `poc/rag.py`) | Verified locally incl. live Gemini (not yet deployed) | Planned update to `doctor-rag` | Local `http://127.0.0.1:8000` |
+| **Backend API — Phases 2–6** (`POST /api/ingest`, `POST /api/chat`, `POST /api/workspace/token`, `poc/ingestion/`, `poc/rag.py`, `poc/auth.py`, `poc/rate_limit.py`, multi-workspace LRU cache) | Verified locally incl. live Gemini & Phase 6 security tests (not yet deployed) | Planned update to `doctor-rag` | Local `http://127.0.0.1:8000` |
 | **Frontend App** (`frontend/`) | Local only (not yet deployed) | Planned separate Vercel Hobby project | Proposed name: `doctor-web` |
 
 No paid features, billing upgrades, or Vercel Large Functions opt-ins are enabled.
@@ -20,7 +20,7 @@ No paid features, billing upgrades, or Vercel Large Functions opt-ins are enable
 
 - **Zero-config detection:** No `vercel.json` is used at the repository root. Vercel detects FastAPI automatically via `main.py` (exposing `app`) and `requirements.txt`, targeting Python `3.12` via `.python-version`.
 - **Production vs. dev dependencies:** `requirements.txt` contains `fastapi`, `fastembed`, `chromadb`, and (added locally in Phases 2 & 5, not yet deployed) `pypdf`, `python-docx`, `python-multipart`, and `google-genai`. Local-only tools (`uvicorn`, `httpx`) live in `requirements-dev.txt`.
-- **Upload exclusions (`.vercelignore`):** Excludes `.venv/`, `__pycache__/`, `*.py[cod]`, `.git/`, `.gitignore`, `benchmarks/`, `tests/`, `frontend/`, `fastembed_cache/`, `model_cache/`, `README.md`, `.env*`, and `requirements-dev.txt`.
+- **Upload exclusions (`.vercelignore`):** Excludes `.venv/`, `__pycache__/`, `*.py[cod]`, `.git/`, `.gitignore`, `benchmarks/`, `tests/`, `frontend/`, `fastembed_cache/`, `model_cache/`, `README.md`, `.env*`, and `requirements-dev.txt`. *(Note: `docs/` is not currently excluded in `.vercelignore`.)*
 - **Actual live bundle size (Phase 0–0.3, from Vercel build logs; pre-Phase 2 deps):**
   - Raw Python dependency bundle: **`382.13 MB`** (triggers Vercel's automatic optimization: *"Bundle size (382.13 MB) exceeds the standard size; optimizing dependencies."*).
   - Final deployed `/fastapi` function size: **`131.40 MB`** (with `_vc_pycache/tmp/_vc_deps: 89.45 MB` and `_uv/uv: 36.63 MB`).
@@ -37,7 +37,7 @@ No paid features, billing upgrades, or Vercel Large Functions opt-ins are enable
 | Standard bundle limit | `500 MB` uncompressed (up to `5 GB` with Large Functions beta) | Phase 0–0.3 raw tree was `382.13 MB` (auto-optimized to `131.40 MB` live). Phase 2 + 5 Linux `cp312` wheel contents estimate is **`406.05 MB` uncompressed** (`121.06 MB` compressed) — *not* the verified Vercel deployed bundle size (remote optimization unverified). |
 | Function memory | `2,048 MB` (`2 GB`) | Peak observed live RSS after 78 requests and 17 workspace rotations was **`376.09 MB`** (~18% of limit). |
 | Execution duration | `300 s` default/max | Cold model download + init took **`1.61–1.63 s`** in `iad1`; warm retrieval requests take **`~20–350 ms`** server time. |
-| Request body size | `4.5 MB` (`4,500,000` bytes) | Full `float32` JSON hits 4.5 MB at ~516 chunks (estimated). `base64_f32` increases capacity to ~1,677 chunks and `base64_f16` to ~2,714 chunks. Warm-cache probes are `181–182 bytes`. |
+| Request body size | `4.5 MB` (`4,500,000` bytes) | Full `float32` JSON hits 4.5 MB at ~516 chunks (estimated). `base64_f32` increases capacity to ~1,677 chunks and `base64_f16` to ~2,714 chunks theoretically. In Phase 6, `MAX_WORKSPACE_TOTAL_CHUNKS=1000` caps sync payloads earlier for RAM/latency safety. Warm-cache probes are `181–182 bytes`. |
 | Filesystem | Read-only except ephemeral `/tmp` | All model caches and HuggingFace/Xet/XDG temp dirs are redirected to `/tmp`. No vectors are persisted on disk. |
 
 ---
@@ -68,7 +68,7 @@ Model weights (`Qdrant/bge-small-en-v1.5-onnx-Q`) occupy **`64.07 MB`** on disk.
 
 Vercel instances are ephemeral and cannot be assumed to preserve memory between requests or across concurrent containers.
 
-- **Best-effort warm cache:** Each container tracks the `(workspace_id, workspace_hash)` currently loaded in its in-memory ChromaDB collection.
+- **Best-effort warm cache:** Phase 0–0.3 tracks a single `(workspace_id, workspace_hash)` collection in RAM; Phase 6 (local, not yet deployed) upgrades this to a bounded multi-workspace LRU `OrderedDict` cache (`CHROMA_MAX_CACHED_WORKSPACES=4`) keyed by authenticated `workspace_id`. In both cases, ChromaDB is ephemeral RAM cache only — IndexedDB remains the persistent browser-side source of truth.
 - **Cache hit:** Matching requests skip decoding, clearing, and reinsertion and run only query embedding + ChromaDB HNSW search.
 - **Cache miss (`HTTP 409`):** If a client omits `chunks` and the container lacks that workspace hash (cold start, eviction, or routed to a different instance), FastAPI returns:
   ```json
@@ -110,11 +110,11 @@ When approved for deployment, deploy the frontend as a **separate Vercel project
    - `frontend/vercel.json` is configured with an SPA rewrite (`/((?!assets/|.*\\..*).*)` → `/index.html`) so client-side routes (`/`, `/documents`, `/history`, `/settings`) resolve on page reload without interfering with static assets.
 2. **Backend project (`doctor-rag`):**
    - Set `CORS_ALLOWED_ORIGINS` to include the deployed frontend origin (for example `https://doctor-web.vercel.app`) and redeploy `doctor-rag`.
-   - Set `GEMINI_API_KEY` (required for `POST /api/chat`), and optionally `GEMINI_MODEL` (default `gemini-3.5-flash-lite`) and `GEMINI_TIMEOUT_SECONDS` (default `30`), in Vercel backend environment variables only — **never** expose `GEMINI_API_KEY` to `frontend/`.
+   - Set `GEMINI_API_KEY` (required for `POST /api/chat`), **`WORKSPACE_TOKEN_SECRET`** (`>= 32` random characters after trimming — **mandatory when `VERCEL=1`**, failing closed with HTTP `503 WORKSPACE_AUTH_NOT_CONFIGURED` on token issuance and verification if missing or shorter than 32 trimmed characters; ephemeral per-process fallback is **local development only**), and optionally `WORKSPACE_TOKEN_REQUIRED` (default `true`), `WORKSPACE_TOKEN_TTL_SECONDS` (default `604800`), `CHROMA_MAX_CACHED_WORKSPACES` (default `4`), `GEMINI_MODEL` (default `gemini-3.5-flash-lite`), `GEMINI_TIMEOUT_SECONDS` (default `30`), `RAG_MAX_CONTEXT_CHUNKS` (default `5`), `RAG_MAX_CONTEXT_CHARS` (default `12000`), `GEMINI_MAX_OUTPUT_TOKENS` (default `1024`), and `RATE_LIMIT_*` / `MAX_*` variables in Vercel backend environment variables only — **never** expose secrets to `frontend/`.
 
-### Phase 5 Deployment Readiness Assessment (Analysis Only — Not Deployed)
-- **Backend (`doctor-rag`):** **Ready with caveats** — Zero-config FastAPI entrypoint, `google-genai==3.12.0` compatibility, `104/104` Linux `cp312` binary wheels (`406.05 MB` uncompressed / `121.06 MB` compressed), `/tmp` FastEmbed cache, ephemeral ChromaDB + `409` recovery, backend-only `GEMINI_API_KEY`, sanitized generic HTTP `500` responses, and enforced `RAG_MAX_CONTEXT_CHUNKS` all align with Vercel Hobby (`2 GB` RAM, `300 s` max duration, `4.5 MB` body limit). **Remaining caveats:** actual Linux `glibc` runtime imports, post-optimization remote function size, and live RSS/cold-start latency are unverified remotely; public endpoints still have no rate limiting/auth (free-tier quota exposure risk).
-- **Frontend (`doctor-web`):** **Ready for Phase 7 deployment configuration** — `frontend/vercel.json` SPA rewrite is in place (static assets excluded). Remaining deployment-time env vars (intentionally deferred to Phase 7): `VITE_API_BASE_URL` on Vercel frontend and `CORS_ALLOWED_ORIGINS` on Vercel backend. Verified `0` matches for `AIza`, `GEMINI_API_KEY`, or `GEMINI_MODEL` in `frontend/dist/assets/*`.
+### Phase 6 Deployment Readiness Assessment (Analysis Only — Not Deployed)
+- **Backend (`doctor-rag`):** **Ready for deployment configuration with caveats** — Signed anonymous workspace tokens with fail-closed `VERCEL=1` `>= 32`-char `WORKSPACE_TOKEN_SECRET` validation (`503 WORKSPACE_AUTH_NOT_CONFIGURED`), `403 WORKSPACE_ID_MISMATCH` checks, isolated multi-workspace LRU ChromaDB cache (`CHROMA_MAX_CACHED_WORKSPACES=4`), file/ZIP/XXE/MIME/API limits, strict `extra="forbid"` schemas, security headers, sanitized generic HTTP `500` responses, and best-effort per-instance rate limiting/concurrency guards are all implemented and verified locally. **Limitations requiring future paid/shared infrastructure:** globally strict cross-instance rate limiting and global daily Gemini quota enforcement require shared persistent storage (e.g., Redis/KV), which is **not** used on the free Hobby plan. Actual Linux `glibc` `.so` execution and post-optimization remote function size remain unverified until deployed.
+- **Frontend (`doctor-web`):** **Ready for deployment configuration** — `frontend/vercel.json` SPA rewrite and automatic `X-Workspace-Token` session persistence/renewal are in place. Pending deployment env vars: `VITE_API_BASE_URL` (frontend) and `CORS_ALLOWED_ORIGINS` (backend).
 
 ---
 

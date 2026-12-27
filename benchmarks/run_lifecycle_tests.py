@@ -73,15 +73,26 @@ def _http_json(
 
 
 def _make_local_caller():
+    import os
+
     from fastapi.testclient import TestClient
 
     from main import app
 
+    # Disable burst rate limiting only for the local stress benchmark harness.
+    os.environ["RATE_LIMIT_ENABLED"] = "false"
     client = TestClient(app)
+    tok_resp = client.post("/api/workspace/token")
+    tok_data = tok_resp.json()
+    client.headers["X-Workspace-Token"] = tok_data["workspace_token"]
+    auth_wid = tok_data["workspace_id"]
 
     def call(method: str, path: str, payload: Optional[Dict[str, Any]] = None):
+        body_to_send = dict(payload) if payload is not None else None
+        if body_to_send is not None and "workspace_id" in body_to_send:
+            body_to_send["workspace_id"] = auth_wid
         start = time.perf_counter()
-        resp = client.get(path) if method == "GET" else client.post(path, json=payload)
+        resp = client.get(path) if method == "GET" else client.post(path, json=body_to_send)
         elapsed_ms = round((time.perf_counter() - start) * 1000.0, 2)
         try:
             body = resp.json()

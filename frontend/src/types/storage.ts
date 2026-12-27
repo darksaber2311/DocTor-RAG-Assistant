@@ -70,6 +70,10 @@ export interface StoredChunk {
 export interface WorkspaceMetadata {
   key: typeof WORKSPACE_META_KEY;
   workspaceId: string;
+  /** Server-signed anonymous capability token (Phase 6, optional for v1/v2 compatibility). */
+  workspaceToken?: string | null;
+  /** Unix epoch seconds when workspaceToken expires. */
+  workspaceTokenExpiresAt?: number | null;
   schemaVersion: number;
   workspaceHash: string | null;
   documentCount: number;

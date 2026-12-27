@@ -4,7 +4,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ChatResponse, IngestResponse } from '../../types/api';
 import { askWorkspaceQuestion } from '../chatService';
 import { resetDbConnection } from '../storage/indexedDb';
-import { initializeWorkspace, saveIngestedDocument } from '../storage/workspaceStorage';
+import {
+  initializeWorkspace,
+  saveIngestedDocument,
+  saveWorkspaceSession,
+} from '../storage/workspaceStorage';
 
 function makeIngest(docId: string, filename: string): IngestResponse {
   const chunkId = `${docId}_chunk_0000_abcd`;
@@ -106,6 +110,7 @@ describe('Phase 5 chatService', () => {
     await resetDbConnection();
     globalThis.indexedDB = new IDBFactory();
     await initializeWorkspace();
+    await saveWorkspaceSession('ws_test_session', 'tok_valid.sig', Math.floor(Date.now() / 1000) + 3600);
   });
 
   afterEach(async () => {
@@ -207,5 +212,58 @@ describe('Phase 5 chatService', () => {
     await expect(askWorkspaceQuestion('q')).rejects.toMatchObject({
       kind: 'invalid_response',
     });
+
+    // Excessively long question rejected before hitting backend
+    const spyLong = vi.fn();
+    globalThis.fetch = spyLong as typeof fetch;
+    await expect(askWorkspaceQuestion('a'.repeat(1001))).rejects.toThrow(
+      'maximum length',
+    );
+    expect(spyLong).not.toHaveBeenCalled();
+
+    // 429 RATE_LIMIT_EXCEEDED surfaces backend retry detail cleanly
+    globalThis.fetch = vi.fn(async () =>
+      jsonResp(429, {
+        code: 'RATE_LIMIT_EXCEEDED',
+        detail: 'Rate limit exceeded for chat generation. Please retry in 12 seconds.',
+      }),
+    ) as typeof fetch;
+    await expect(askWorkspaceQuestion('q')).rejects.toMatchObject({
+      statusCode: 429,
+      message: 'Rate limit exceeded for chat generation. Please retry in 12 seconds.',
+    });
+  });
+
+  it('renews expired anonymous workspace token once without losing saved documents', async () => {
+    await saveIngestedDocument(makeIngest('doc_renew', 'security.pdf'));
+    await saveWorkspaceSession('ws_old', 'tok_old.sig', Math.floor(Date.now() / 1000) + 3600);
+
+    const calls: string[] = [];
+    let chatCalls = 0;
+    globalThis.fetch = vi.fn(async (url, init) => {
+      const u = String(url);
+      calls.push(u);
+      if (u.endsWith('/api/workspace/token')) {
+        return jsonResp(200, {
+          workspace_id: 'ws_renewed',
+          workspace_token: 'tok_new.sig',
+          issued_at: Math.floor(Date.now() / 1000),
+          expires_at: Math.floor(Date.now() / 1000) + 3600,
+        });
+      }
+      chatCalls += 1;
+      const hdrs = init?.headers as Record<string, string>;
+      if (chatCalls === 1) {
+        expect(hdrs['X-Workspace-Token']).toBe('tok_old.sig');
+        return jsonResp(401, { code: 'WORKSPACE_TOKEN_EXPIRED' });
+      }
+      expect(hdrs['X-Workspace-Token']).toBe('tok_new.sig');
+      return jsonResp(200, makeChatResponse({ workspace_id: 'ws_renewed' }));
+    }) as typeof fetch;
+
+    const out = await askWorkspaceQuestion('How are docs encrypted?');
+    expect(out.status).toBe('ok');
+    expect(calls.some((c) => c.endsWith('/api/workspace/token'))).toBe(true);
+    expect(chatCalls).toBe(2);
   });
 });

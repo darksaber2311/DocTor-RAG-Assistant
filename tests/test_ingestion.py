@@ -15,7 +15,9 @@ from fastapi.testclient import TestClient
 
 import main
 from poc import config
+from poc.auth import issue_workspace_token
 from poc.encoding import decode_vector
+from poc.rate_limit import reset_rate_limiters
 from poc.ingestion.chunker import (
     chunk_segments,
     generate_chunk_id,
@@ -264,7 +266,11 @@ class CleaningAndChunkingTests(unittest.TestCase):
 
 class PipelineAndApiTests(unittest.TestCase):
     def setUp(self) -> None:
+        reset_rate_limiters()
         self.client = TestClient(main.app)
+        token, verified = issue_workspace_token()
+        self.client.headers["X-Workspace-Token"] = token
+        self.workspace_id = verified.workspace_id
 
     def test_embedding_dimension_validation_rejects_mismatch(self) -> None:
         with patch("poc.ingestion.pipeline.embed_texts", return_value=([[0.1] * 128], False, 0.0, 1.0)):

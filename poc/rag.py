@@ -15,7 +15,14 @@ import re
 import time
 from typing import List, Optional, Tuple
 
-from poc.config import GEMINI_MODEL, GEMINI_TIMEOUT_SECONDS, MAX_TOP_K, RAG_MAX_CONTEXT_CHUNKS
+from poc.config import (
+    GEMINI_MAX_OUTPUT_TOKENS,
+    GEMINI_MODEL,
+    GEMINI_TIMEOUT_SECONDS,
+    MAX_TOP_K,
+    RAG_MAX_CONTEXT_CHARS,
+    RAG_MAX_CONTEXT_CHUNKS,
+)
 from poc.schemas import CitationRecord, RetrievedChunk
 
 logger = logging.getLogger(__name__)
@@ -112,6 +119,43 @@ def get_rag_max_context_chunks() -> int:
     except ValueError:
         value = RAG_MAX_CONTEXT_CHUNKS
     return max(1, min(MAX_TOP_K, value))
+
+
+def get_rag_max_context_chars() -> int:
+    """Return validated max total character budget for context chunks passed to Gemini."""
+    raw = os.getenv("RAG_MAX_CONTEXT_CHARS", "").strip()
+    try:
+        value = int(raw) if raw else RAG_MAX_CONTEXT_CHARS
+    except ValueError:
+        value = RAG_MAX_CONTEXT_CHARS
+    return max(100, value)
+
+
+def get_gemini_max_output_tokens() -> int:
+    """Return validated max output token limit for Gemini generation."""
+    raw = os.getenv("GEMINI_MAX_OUTPUT_TOKENS", "").strip()
+    try:
+        value = int(raw) if raw else GEMINI_MAX_OUTPUT_TOKENS
+    except ValueError:
+        value = GEMINI_MAX_OUTPUT_TOKENS
+    return max(64, min(8192, value))
+
+
+def _select_context_chunks(retrieved_chunks: List[RetrievedChunk]) -> List[RetrievedChunk]:
+    """Bound context by chunk count and total character budget without mid-chunk truncation."""
+    max_chunks = get_rag_max_context_chunks()
+    max_chars = get_rag_max_context_chars()
+    selected: List[RetrievedChunk] = []
+    used_chars = 0
+    for chunk in retrieved_chunks[:max_chunks]:
+        chunk_len = len(chunk.text)
+        if selected and (used_chars + chunk_len) > max_chars:
+            break
+        if not selected and chunk_len > max_chars:
+            break
+        selected.append(chunk)
+        used_chars += chunk_len
+    return selected
 
 
 def build_citations(retrieved_chunks: List[RetrievedChunk]) -> List[CitationRecord]:
@@ -334,8 +378,7 @@ def generate_rag_answer(
 
     Returns (answer, insufficient_context, citations, model_name, generation_ms).
     """
-    max_context_chunks = get_rag_max_context_chunks()
-    bounded_chunks = retrieved_chunks[:max_context_chunks]
+    bounded_chunks = _select_context_chunks(retrieved_chunks)
     citations = build_citations(bounded_chunks)
     model_name = get_gemini_model()
 
@@ -361,6 +404,7 @@ def generate_rag_answer(
             contents=prompt,
             config=types.GenerateContentConfig(
                 system_instruction=SYSTEM_INSTRUCTION,
+                max_output_tokens=get_gemini_max_output_tokens(),
                 thinking_config=types.ThinkingConfig(
                     thinking_level=types.ThinkingLevel.LOW
                 ),
