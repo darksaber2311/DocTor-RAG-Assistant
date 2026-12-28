@@ -20,18 +20,18 @@ const STATE_CONFIG: Record<
 > = {
   connecting: {
     label: 'Connecting',
-    dotClass: 'bg-amber-500 animate-pulse',
-    badgeClass: 'bg-amber-50 text-amber-700 border-amber-200',
+    dotClass: 'bg-ochre animate-pulse',
+    badgeClass: 'bg-ochre-soft text-ochre-text border-ochre-border',
   },
   connected: {
     label: 'Connected',
-    dotClass: 'bg-emerald-500',
-    badgeClass: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+    dotClass: 'bg-sage',
+    badgeClass: 'bg-sage-soft text-sage-text border-sage-border',
   },
   disconnected: {
     label: 'Disconnected',
-    dotClass: 'bg-rose-500',
-    badgeClass: 'bg-rose-50 text-rose-700 border-rose-200',
+    dotClass: 'bg-terracotta',
+    badgeClass: 'bg-terracotta-soft text-terracotta-text border-terracotta-border',
   },
 };
 
@@ -48,10 +48,11 @@ export function ConnectionStatus({
   if (compact) {
     return (
       <span
-        className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium ${cfg.badgeClass}`}
+        className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-medium ${cfg.badgeClass}`}
         title={statusMessage}
+        aria-label={`API status: ${cfg.label}`}
       >
-        <span className={`h-1.5 w-1.5 rounded-full ${cfg.dotClass}`} />
+        <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${cfg.dotClass}`} aria-hidden="true" />
         {cfg.label}
       </span>
     );
@@ -59,13 +60,13 @@ export function ConnectionStatus({
 
   return (
     <div
-      className="rounded-xl border border-slate-200 bg-slate-50/80 p-3"
+      className="rounded-xl border border-border bg-ivory p-3 shadow-xs"
       aria-live="polite"
     >
       <div className="flex items-center justify-between gap-2">
-        <div className="flex items-center gap-2 min-w-0">
-          <span className={`h-2 w-2 shrink-0 rounded-full ${cfg.dotClass}`} />
-          <span className="text-xs font-semibold text-slate-800">
+        <div className="flex min-w-0 items-center gap-2">
+          <span className={`h-2 w-2 shrink-0 rounded-full ${cfg.dotClass}`} aria-hidden="true" />
+          <span className="truncate text-xs font-semibold text-ink">
             API: {cfg.label}
           </span>
         </div>
@@ -73,24 +74,25 @@ export function ConnectionStatus({
           type="button"
           onClick={onRetry}
           disabled={state === 'connecting'}
-          className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-1 text-[11px] font-medium text-slate-600 transition-colors hover:border-slate-300 hover:text-slate-900 disabled:cursor-not-allowed disabled:opacity-50"
+          className="inline-flex min-h-[28px] shrink-0 items-center gap-1 rounded-md border border-border bg-parchment px-2 py-1 text-[11px] font-medium text-ink-secondary transition-colors duration-150 hover:border-border-strong hover:bg-sand hover:text-ink disabled:cursor-not-allowed disabled:opacity-50"
           aria-label="Retry backend connection"
         >
           <RefreshCw
             className={`h-3 w-3 ${state === 'connecting' ? 'animate-spin' : ''}`}
+            aria-hidden="true"
           />
           Retry
         </button>
       </div>
 
-      <p className="mt-1.5 text-[11px] leading-relaxed text-slate-500">
+      <p className="mt-1.5 text-[11px] leading-relaxed text-ink-secondary">
         {statusMessage}
       </p>
 
       {(latencyMs !== null || lastCheckedAt !== null) && (
-        <div className="mt-2 flex items-center justify-between border-t border-slate-200/80 pt-1.5 text-[10px] font-medium text-slate-400">
+        <div className="mt-2 flex items-center justify-between border-t border-border/80 pt-2 text-[10px] font-medium tabular-nums text-ink-muted">
           <span>
-            {latencyMs !== null ? `Latency: ${latencyMs} ms` : 'Awaiting response'}
+            {latencyMs !== null ? `${latencyMs} ms` : 'Awaiting response'}
           </span>
           {lastCheckedAt && (
             <span>

@@ -24,10 +24,13 @@ interface SidebarProps {
   onCloseMobile?: () => void;
 }
 
-const NAV_ITEMS = [
+const PRIMARY_NAV_ITEMS = [
   { to: '/', label: 'New workspace', icon: PlusSquare, end: true },
   { to: '/documents', label: 'Documents', icon: FileText, end: false },
   { to: '/history', label: 'Chat history', icon: History, end: false },
+];
+
+const SYSTEM_NAV_ITEMS = [
   { to: '/settings', label: 'Settings', icon: Settings, end: false },
 ];
 
@@ -37,15 +40,65 @@ export function Sidebar({ health, onNavigate, onCloseMobile }: SidebarProps) {
   const docCount = metadata?.documentCount ?? 0;
   const convCount = conversations.length;
 
+  const renderNavItem = ({
+    to,
+    label,
+    icon: Icon,
+    end,
+  }: (typeof PRIMARY_NAV_ITEMS)[number]) => (
+    <NavLink
+      key={to}
+      to={to}
+      end={end}
+      onClick={onNavigate}
+      className={({ isActive }) =>
+        `group flex min-h-[38px] items-center justify-between gap-2 rounded-lg px-3 py-2 text-[13px] transition-colors duration-150 ${
+          isActive
+            ? 'bg-ivory font-semibold text-accent-text shadow-xs ring-1 ring-inset ring-border'
+            : 'font-medium text-ink-secondary hover:bg-sand hover:text-ink'
+        }`
+      }
+    >
+      {({ isActive }) => (
+        <>
+          <span className="flex min-w-0 items-center gap-2.5">
+            <Icon
+              className={`h-4 w-4 shrink-0 transition-colors ${
+                isActive ? 'text-accent' : 'text-ink-muted group-hover:text-ink-secondary'
+              }`}
+              aria-hidden="true"
+            />
+            <span className="truncate">{label}</span>
+          </span>
+          {to === '/documents' && docCount > 0 && (
+            <span className="shrink-0 rounded-md bg-parchment px-1.5 py-0.5 text-[10px] font-semibold tabular-nums text-accent-text ring-1 ring-inset ring-border">
+              {docCount}
+            </span>
+          )}
+          {to === '/history' && convCount > 0 && (
+            <span className="shrink-0 rounded-md bg-parchment px-1.5 py-0.5 text-[10px] font-semibold tabular-nums text-accent-text ring-1 ring-inset ring-border">
+              {convCount}
+            </span>
+          )}
+          {to === '/settings' && (
+            <span className="shrink-0 rounded-md border border-border bg-parchment px-1.5 py-0.5 text-[10px] font-medium text-ink-muted">
+              Soon
+            </span>
+          )}
+        </>
+      )}
+    </NavLink>
+  );
+
   return (
-    <aside className="flex h-full w-64 flex-col border-r border-slate-200 bg-white">
-      <div className="flex h-16 items-center justify-between border-b border-slate-100 px-4">
+    <aside className="flex h-full w-64 flex-col border-r border-border bg-beige">
+      <div className="flex h-16 shrink-0 items-center justify-between border-b border-border px-4">
         <Logo />
         {onCloseMobile && (
           <button
             type="button"
             onClick={onCloseMobile}
-            className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700 lg:hidden"
+            className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-ink-muted transition-colors hover:bg-sand hover:text-ink lg:hidden"
             aria-label="Close navigation menu"
           >
             <X className="h-4 w-4" />
@@ -53,54 +106,23 @@ export function Sidebar({ health, onNavigate, onCloseMobile }: SidebarProps) {
         )}
       </div>
 
-      <nav className="flex-1 space-y-1 overflow-y-auto px-3 py-4" aria-label="Primary navigation">
-        <p className="px-2.5 pb-1.5 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-          Workspace
-        </p>
-        {NAV_ITEMS.map(({ to, label, icon: Icon, end }) => (
-          <NavLink
-            key={to}
-            to={to}
-            end={end}
-            onClick={onNavigate}
-            className={({ isActive }) =>
-              `flex items-center justify-between rounded-lg px-2.5 py-2 text-sm font-medium transition-colors ${
-                isActive
-                  ? 'bg-indigo-50 text-indigo-700'
-                  : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
-              }`
-            }
-          >
-            {({ isActive }) => (
-              <>
-                <span className="flex items-center gap-2.5">
-                  <Icon
-                    className={`h-4 w-4 ${isActive ? 'text-indigo-600' : 'text-slate-400'}`}
-                  />
-                  {label}
-                </span>
-                {to === '/documents' && docCount > 0 && (
-                  <span className="rounded bg-indigo-50 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-700">
-                    {docCount}
-                  </span>
-                )}
-                {to === '/history' && convCount > 0 && (
-                  <span className="rounded bg-indigo-50 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-700">
-                    {convCount}
-                  </span>
-                )}
-                {to !== '/' && to !== '/documents' && to !== '/history' && (
-                  <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-500">
-                    Soon
-                  </span>
-                )}
-              </>
-            )}
-          </NavLink>
-        ))}
+      <nav className="flex-1 overflow-y-auto px-3 py-5" aria-label="Primary navigation">
+        <div className="space-y-1">
+          <p className="px-3 pb-1.5 text-[10px] font-semibold uppercase tracking-[0.08em] text-ink-muted">
+            Workspace
+          </p>
+          {PRIMARY_NAV_ITEMS.map(renderNavItem)}
+        </div>
+
+        <div className="mt-6 space-y-1 border-t border-border/80 pt-5">
+          <p className="px-3 pb-1.5 text-[10px] font-semibold uppercase tracking-[0.08em] text-ink-muted">
+            System
+          </p>
+          {SYSTEM_NAV_ITEMS.map(renderNavItem)}
+        </div>
       </nav>
 
-      <div className="border-t border-slate-100 p-3">
+      <div className="shrink-0 border-t border-border p-3.5">
         <ConnectionStatus
           state={health.state}
           statusMessage={health.statusMessage}
@@ -108,8 +130,8 @@ export function Sidebar({ health, onNavigate, onCloseMobile }: SidebarProps) {
           lastCheckedAt={health.lastCheckedAt}
           onRetry={health.retry}
         />
-        <p className="mt-2.5 px-1 text-[10px] font-medium text-slate-400">
-          Phase 5 &middot; RAG Assistant
+        <p className="mt-2.5 px-1 text-[10px] font-medium tracking-wide text-ink-muted">
+          DocTor &middot; Grounded RAG
         </p>
       </div>
     </aside>

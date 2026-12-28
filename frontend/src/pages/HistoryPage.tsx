@@ -71,28 +71,28 @@ export function HistoryPage() {
   };
 
   return (
-    <div className="mx-auto max-w-3xl space-y-6">
-      <section className="flex flex-wrap items-start justify-between gap-3">
+    <div className="mx-auto max-w-4xl space-y-6">
+      <section className="flex flex-wrap items-start justify-between gap-4 border-b border-border/80 pb-5">
         <div className="space-y-1.5">
-          <h1 className="text-2xl font-semibold tracking-tight text-slate-900">
+          <h1 className="text-2xl font-semibold tracking-tight text-ink sm:text-[28px]">
             Chat history
           </h1>
-          <p className="text-sm leading-relaxed text-slate-600">
+          <p className="text-sm leading-relaxed text-ink-secondary">
             Reopen or delete previous conversations and their source citations.
           </p>
         </div>
         <button
           type="button"
           onClick={handleNewChat}
-          className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3.5 py-2 text-xs font-medium text-white hover:bg-indigo-700"
+          className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg bg-accent px-4 py-2 text-xs font-semibold text-ink-on-accent shadow-xs transition-colors duration-150 hover:bg-accent-hover"
         >
-          <Plus className="h-3.5 w-3.5" />
+          <Plus className="h-3.5 w-3.5" aria-hidden="true" />
           New chat
         </button>
       </section>
 
-      <div className="flex items-start gap-2.5 rounded-xl border border-indigo-100 bg-indigo-50/70 px-4 py-3 text-xs leading-relaxed text-indigo-800">
-        <Info className="mt-0.5 h-4 w-4 shrink-0 text-indigo-600" />
+      <div className="flex items-start gap-2.5 rounded-xl border border-border bg-accent-soft/80 px-4 py-3 text-xs leading-relaxed text-accent-text">
+        <Info className="mt-0.5 h-4 w-4 shrink-0 text-accent" aria-hidden="true" />
         <p>
           <span className="font-semibold">Browser-local history (IndexedDB):</span>{' '}
           Conversations and citations are stored only in this browser. They are not
@@ -103,18 +103,18 @@ export function HistoryPage() {
       {historyError && (
         <div
           role="alert"
-          className="flex flex-col gap-3 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3.5 text-xs text-rose-700 sm:flex-row sm:items-center sm:justify-between"
+          className="flex flex-col gap-3 rounded-xl border border-terracotta-border bg-terracotta-soft px-4 py-3.5 text-xs text-terracotta-text sm:flex-row sm:items-center sm:justify-between"
         >
           <div className="flex items-start gap-2.5">
-            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
-            <p>{historyError}</p>
+            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-terracotta" aria-hidden="true" />
+            <p className="break-words">{historyError}</p>
           </div>
           <button
             type="button"
             onClick={() => void refreshHistory()}
-            className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-rose-200 bg-white px-3 py-1.5 text-xs font-medium text-rose-700 hover:bg-rose-100"
+            className="inline-flex min-h-[34px] shrink-0 items-center justify-center gap-1.5 rounded-lg border border-terracotta-border bg-ivory px-3 py-1.5 text-xs font-medium text-terracotta-text transition-colors hover:bg-sand"
           >
-            <RefreshCw className="h-3.5 w-3.5" />
+            <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
             Retry
           </button>
         </div>
@@ -123,33 +123,37 @@ export function HistoryPage() {
       {deleteError && (
         <div
           role="alert"
-          className="flex items-start gap-2 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs text-rose-700"
+          className="flex items-start gap-2 rounded-xl border border-terracotta-border bg-terracotta-soft px-4 py-3 text-xs text-terracotta-text"
         >
-          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
-          <p>{deleteError}</p>
+          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-terracotta" aria-hidden="true" />
+          <p className="break-words">{deleteError}</p>
         </div>
       )}
 
       {isLoadingHistory ? (
-        <div className="flex items-center justify-center gap-2 rounded-2xl border border-slate-200 bg-white px-5 py-10 text-xs text-slate-500">
-          <Loader2 className="h-4 w-4 animate-spin text-indigo-600" />
+        <div
+          role="status"
+          aria-live="polite"
+          className="flex items-center justify-center gap-2.5 rounded-2xl border border-border bg-ivory px-5 py-12 text-[13px] text-ink-secondary shadow-xs"
+        >
+          <Loader2 className="h-4 w-4 animate-spin text-accent" aria-hidden="true" />
           Loading saved conversations…
         </div>
       ) : conversations.length === 0 ? (
-        <div className="rounded-2xl border border-dashed border-slate-300 bg-white px-6 py-12 text-center">
-          <div className="mx-auto flex h-11 w-11 items-center justify-center rounded-xl bg-slate-100 text-slate-400">
-            <History className="h-5 w-5" />
+        <div className="rounded-2xl border border-dashed border-border-strong bg-ivory px-6 py-12 text-center shadow-xs">
+          <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-xl bg-beige text-ink-muted ring-1 ring-inset ring-border">
+            <History className="h-5 w-5" aria-hidden="true" />
           </div>
-          <h2 className="mt-3 text-sm font-semibold text-slate-900">
+          <h2 className="mt-4 text-sm font-semibold text-ink">
             No conversations yet
           </h2>
-          <p className="mx-auto mt-1 max-w-md text-xs leading-relaxed text-slate-500">
+          <p className="mx-auto mt-1.5 max-w-md text-[13px] leading-relaxed text-ink-secondary">
             Start a new conversation on the workspace page and it will be saved here
             automatically.
           </p>
         </div>
       ) : (
-        <ul className="space-y-2.5" aria-label="Saved conversations">
+        <ul className="space-y-3" aria-label="Saved conversations">
           {conversations.map((conv) => {
             const isActive = conv.id === activeConversationId;
             const isConfirming = confirmDeleteId === conv.id;
@@ -158,29 +162,36 @@ export function HistoryPage() {
             return (
               <li
                 key={conv.id}
-                className={`rounded-xl border bg-white p-4 transition-colors ${
+                className={`rounded-xl border p-4 shadow-xs transition-colors duration-150 ${
                   isActive
-                    ? 'border-indigo-200 bg-indigo-50/30'
-                    : 'border-slate-200 hover:border-slate-300'
+                    ? 'border-accent-secondary bg-accent-soft/60 ring-1 ring-inset ring-accent-ring'
+                    : 'border-border bg-ivory hover:border-border-strong hover:bg-parchment/45'
                 }`}
               >
                 <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                   <div className="flex min-w-0 items-start gap-3">
-                    <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-indigo-50 text-indigo-600">
-                      <MessageSquare className="h-4 w-4" />
+                    <div
+                      className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg ring-1 ring-inset ${
+                        isActive
+                          ? 'bg-ivory text-accent ring-accent-ring'
+                          : 'bg-accent-soft text-accent ring-border/70'
+                      }`}
+                    >
+                      <MessageSquare className="h-4 w-4" aria-hidden="true" />
                     </div>
                     <div className="min-w-0 space-y-1">
-                      <p className="truncate text-sm font-semibold text-slate-900">
+                      <p className="break-words text-sm font-semibold leading-snug text-ink sm:truncate">
                         {conv.title}
                       </p>
-                      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-500">
+                      <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs tabular-nums text-ink-muted">
                         <span>
                           {conv.messageCount}{' '}
                           {conv.messageCount === 1 ? 'message' : 'messages'}
                         </span>
+                        <span aria-hidden="true">&middot;</span>
                         <span>{formatTimestamp(conv.updatedAt)}</span>
                         {isActive && (
-                          <span className="rounded bg-indigo-100 px-1.5 py-0.5 text-[10px] font-medium text-indigo-700">
+                          <span className="rounded-md border border-border bg-ivory px-1.5 py-0.5 text-[10px] font-semibold text-accent-text">
                             Active
                           </span>
                         )}
@@ -192,10 +203,10 @@ export function HistoryPage() {
                     <button
                       type="button"
                       onClick={() => void handleOpen(conv.id)}
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                      className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg border border-border bg-ivory px-3 py-1.5 text-xs font-medium text-ink transition-colors duration-150 hover:border-border-strong hover:bg-sand"
                     >
                       Open
-                      <ArrowRight className="h-3.5 w-3.5" />
+                      <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
                     </button>
 
                     {isConfirming ? (
@@ -204,7 +215,7 @@ export function HistoryPage() {
                           type="button"
                           disabled={isDeleting}
                           onClick={() => setConfirmDeleteId(null)}
-                          className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-50 disabled:opacity-50"
+                          className="min-h-[34px] rounded-lg border border-border bg-ivory px-3 py-1.5 text-xs font-medium text-ink-secondary transition-colors hover:bg-sand hover:text-ink disabled:opacity-50"
                         >
                           Cancel
                         </button>
@@ -212,11 +223,11 @@ export function HistoryPage() {
                           type="button"
                           disabled={isDeleting}
                           onClick={() => void handleConfirmDelete(conv.id)}
-                          className="inline-flex items-center gap-1.5 rounded-lg bg-rose-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-rose-700 disabled:opacity-60"
+                          className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg bg-terracotta px-3 py-1.5 text-xs font-medium text-ink-on-accent transition-colors hover:bg-terracotta-hover disabled:opacity-60"
                         >
                           {isDeleting ? (
                             <>
-                              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                              <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
                               Deleting…
                             </>
                           ) : (
@@ -233,9 +244,9 @@ export function HistoryPage() {
                           setConfirmDeleteId(conv.id);
                         }}
                         aria-label={`Delete conversation ${conv.title}`}
-                        className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-600 hover:border-rose-200 hover:bg-rose-50 hover:text-rose-700 disabled:opacity-50"
+                        className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg border border-border bg-ivory px-3 py-1.5 text-xs font-medium text-ink-secondary transition-colors duration-150 hover:border-terracotta-border hover:bg-terracotta-soft hover:text-terracotta-text disabled:opacity-50"
                       >
-                        <Trash2 className="h-3.5 w-3.5" />
+                        <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
                         Delete
                       </button>
                     )}

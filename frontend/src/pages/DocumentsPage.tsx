@@ -9,12 +9,12 @@ export function DocumentsPage() {
     useWorkspace();
 
   return (
-    <div className="mx-auto max-w-3xl space-y-6">
-      <section className="space-y-1.5">
-        <h1 className="text-2xl font-semibold tracking-tight text-slate-900">
+    <div className="mx-auto max-w-4xl space-y-6">
+      <section className="space-y-1.5 border-b border-border/80 pb-5">
+        <h1 className="text-2xl font-semibold tracking-tight text-ink sm:text-[28px]">
           Documents
         </h1>
-        <p className="text-sm leading-relaxed text-slate-600">
+        <p className="max-w-2xl text-sm leading-relaxed text-ink-secondary">
           Upload a PDF, DOCX, or TXT document to extract text, split it into
           overlapping chunks, generate 384-dimensional FastEmbed embeddings, and
           save it locally in your browser.
@@ -22,8 +22,8 @@ export function DocumentsPage() {
       </section>
 
       {/* Honest browser-local persistence notice */}
-      <div className="flex items-start gap-2.5 rounded-xl border border-indigo-100 bg-indigo-50/70 px-4 py-3 text-xs leading-relaxed text-indigo-800">
-        <Info className="mt-0.5 h-4 w-4 shrink-0 text-indigo-600" />
+      <div className="flex items-start gap-2.5 rounded-xl border border-border bg-accent-soft/80 px-4 py-3 text-xs leading-relaxed text-accent-text">
+        <Info className="mt-0.5 h-4 w-4 shrink-0 text-accent" aria-hidden="true" />
         <p>
           <span className="font-semibold">Browser-local storage (IndexedDB):</span>{' '}
           Processed documents, chunks, and compact embeddings persist across refreshes
@@ -35,13 +35,13 @@ export function DocumentsPage() {
       {status === 'error' && (
         <div
           role="alert"
-          className="flex flex-col gap-3 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3.5 text-xs text-rose-700 sm:flex-row sm:items-center sm:justify-between"
+          className="flex flex-col gap-3 rounded-xl border border-terracotta-border bg-terracotta-soft px-4 py-3.5 text-xs text-terracotta-text sm:flex-row sm:items-center sm:justify-between"
         >
           <div className="flex items-start gap-2.5">
-            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-terracotta" aria-hidden="true" />
             <div>
               <p className="font-semibold">Browser storage unavailable</p>
-              <p className="mt-0.5 leading-relaxed">
+              <p className="mt-0.5 break-words leading-relaxed">
                 {errorMessage ?? 'Unable to open IndexedDB for this workspace.'}
               </p>
             </div>
@@ -49,9 +49,9 @@ export function DocumentsPage() {
           <button
             type="button"
             onClick={() => void refresh()}
-            className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-lg border border-rose-200 bg-white px-3 py-1.5 text-xs font-medium text-rose-700 hover:bg-rose-100"
+            className="inline-flex min-h-[34px] shrink-0 items-center justify-center gap-1.5 rounded-lg border border-terracotta-border bg-ivory px-3 py-1.5 text-xs font-medium text-terracotta-text transition-colors hover:bg-sand"
           >
-            <RefreshCw className="h-3.5 w-3.5" />
+            <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
             Retry
           </button>
         </div>
@@ -61,22 +61,22 @@ export function DocumentsPage() {
       <DocumentUploader />
 
       {/* Saved library section */}
-      <section aria-label="Saved documents" className="space-y-3">
+      <section aria-label="Saved documents" className="space-y-3 pt-1">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
-            <HardDrive className="h-4 w-4 text-slate-500" />
-            <h2 className="text-sm font-semibold text-slate-900">
+            <HardDrive className="h-4 w-4 text-ink-muted" aria-hidden="true" />
+            <h2 className="text-sm font-semibold tracking-tight text-ink">
               Saved documents
             </h2>
             {status === 'ready' && metadata && (
-              <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-600">
+              <span className="rounded-full border border-border bg-beige px-2 py-0.5 text-[11px] font-semibold tabular-nums text-ink-secondary">
                 {metadata.documentCount}
               </span>
             )}
           </div>
 
           {status === 'ready' && metadata && metadata.documentCount > 0 && (
-            <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-500">
+            <div className="flex flex-wrap items-center gap-2 text-xs tabular-nums text-ink-muted">
               <span>
                 {metadata.totalChunkCount.toLocaleString()}{' '}
                 {metadata.totalChunkCount === 1 ? 'chunk' : 'chunks'}
@@ -84,23 +84,24 @@ export function DocumentsPage() {
               <span aria-hidden="true">&middot;</span>
               <span>{formatFileSize(metadata.totalSizeBytes)}</span>
               {metadata.workspaceHash && (
-                <>
-                  <span aria-hidden="true">&middot;</span>
-                  <span
-                    className="font-mono text-[10px] text-slate-400"
-                    title={`Workspace ID: ${metadata.workspaceId}`}
-                  >
-                    hash:{metadata.workspaceHash}
-                  </span>
-                </>
+                <span
+                  className="rounded-md border border-border bg-ivory px-1.5 py-0.5 font-mono text-[10px] text-ink-muted"
+                  title={`Workspace ID: ${metadata.workspaceId}`}
+                >
+                  hash:{metadata.workspaceHash}
+                </span>
               )}
             </div>
           )}
         </div>
 
         {status === 'loading' ? (
-          <div className="flex items-center justify-center gap-2 rounded-2xl border border-slate-200 bg-white px-5 py-8 text-xs text-slate-500">
-            <Loader2 className="h-4 w-4 animate-spin text-indigo-600" />
+          <div
+            role="status"
+            aria-live="polite"
+            className="flex items-center justify-center gap-2.5 rounded-2xl border border-border bg-ivory px-5 py-10 text-[13px] text-ink-secondary shadow-xs"
+          >
+            <Loader2 className="h-4 w-4 animate-spin text-accent" aria-hidden="true" />
             Restoring saved documents from browser storage…
           </div>
         ) : status === 'ready' ? (

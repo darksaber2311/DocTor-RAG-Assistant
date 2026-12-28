@@ -3,6 +3,53 @@
 @theme {
   --font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont,
     "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+
+  /* Sepia / parchment surface & neutral tokens */
+  --color-parchment: #f5f0e6;
+  --color-ivory: #fffcf5;
+  --color-beige: #eee6d9;
+  --color-sand: #eae0d1;
+  --color-border: #ded3c2;
+  --color-border-strong: #cbbca5;
+
+  /* Primary & secondary coffee-brown accents */
+  --color-accent: #806044;
+  --color-accent-hover: #6b4f37;
+  --color-accent-soft: #efe6da;
+  --color-accent-secondary: #b18a65;
+  --color-accent-ring: #dfcdb8;
+  --color-accent-text: #5f4530;
+
+  /* Warm editorial typography */
+  --color-ink: #3d342c;
+  --color-ink-secondary: #685d52;
+  --color-ink-muted: #82776a;
+  --color-ink-on-accent: #fffcf5;
+  --color-scrim: #3d342c;
+
+  /* Semantic states (muted sage, ochre, terracotta) */
+  --color-sage: #71836a;
+  --color-sage-text: #4e6048;
+  --color-sage-soft: #eff3ed;
+  --color-sage-border: #cad5c4;
+
+  --color-ochre: #a67c46;
+  --color-ochre-text: #7a582c;
+  --color-ochre-soft: #f7efe2;
+  --color-ochre-border: #e3cfaf;
+
+  --color-terracotta: #a65f50;
+  --color-terracotta-hover: #8f4f42;
+  --color-terracotta-text: #8b493b;
+  --color-terracotta-soft: #f7ece9;
+  --color-terracotta-border: #e3c5bd;
+
+  /* Restrained editorial shadow */
+  --shadow-xs: 0 1px 2px rgba(61, 52, 44, 0.05);
+}
+
+:root {
+  color-scheme: light;
 }
 
 @layer base {
@@ -14,7 +61,57 @@
 
   body {
     font-family: var(--font-sans);
-    background-color: #f8fafc;
-    color: #0f172a;
+    background-color: var(--color-parchment);
+    color: var(--color-ink);
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  ::selection {
+    background-color: var(--color-accent-ring);
+    color: var(--color-ink);
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--color-accent-secondary);
+    outline-offset: 2px;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+      scroll-behavior: auto !important;
+    }
+  }
+
+  /* Subtle parchment scrollbars */
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--color-border-strong) transparent;
+  }
+
+  *::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+
+  *::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  *::-webkit-scrollbar-thumb {
+    background-color: var(--color-border-strong);
+    border-radius: 9999px;
+    border: 2px solid transparent;
+    background-clip: content-box;
+  }
+
+  *::-webkit-scrollbar-thumb:hover {
+    background-color: var(--color-ink-muted);
   }
 }
